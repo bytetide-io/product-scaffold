@@ -19,3 +19,20 @@
 - Use one issue per PR. Run `make check` and `make ci` on the proposed commit.
   Have an independent reviewer inspect that commit before merging. Review
   Terraform plans for deletion, replacement, or IAM changes before any apply.
+
+## Improve the scaffold upstream
+
+If an improvement applies to another product using this stack, open a PR
+against Product Scaffold first. This includes fixes to shared tooling,
+architectural guardrails, agent instructions or hooks, CI, and reusable
+infrastructure. Keep product requirements and product-specific fixes in the
+product repository.
+
+1. Reproduce and validate the improvement in the scaffold's starter or its
+   checks. Explain what adopting projects gain and flag any upgrade steps.
+2. After the scaffold PR merges, use a tagged release to prepare a separate
+   product upgrade PR. Link the upstream PR and release, review the generated
+   diff, and run the product's CI. Each product chooses when to merge it.
+3. For an urgent product fix that cannot wait for a release, link an upstream
+   PR or issue from the product PR. Replace the temporary fix through the
+   normal upgrade once the upstream release is available.

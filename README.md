@@ -71,6 +71,12 @@ approvals are configured in the adopting product.
 
 ## Contribute
 
+Product teams send reusable improvements to the scaffold through an upstream
+PR, then adopt the tagged release in a separate product PR. For changes to
+starter files, explain how existing products can adopt the improvement.
+The shared agent instructions spell out the process.
+[Engineering rules](managed/.scaffold/agent/engineering.md#improve-the-scaffold-upstream)
+
 Run `python3 -m unittest discover -s tests` from a committed checkout. The
 tests create two local release tags in a temporary clone and prove creation,
 adoption, updates, and preservation of local edits. For a release, also
