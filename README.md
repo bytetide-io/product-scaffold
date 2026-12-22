@@ -24,9 +24,10 @@ established rules as features, teams and AI models change.
 
 ## Six design principles
 
-1. **Database-centric architecture.** Enforce permissions and data integrity
-   in PostgreSQL. PostgREST exposes views and commands, Go handles external
-   services and tooling, and React and TypeScript present the product.
+1. **Database-centric architecture.** If a product rule can run in PostgreSQL,
+   implement it there. PostgREST exposes views and commands. React collects
+   input and presents results. Reserve Go for work that must happen outside
+   the database.
 2. **Explicit statecharts.** For multi-step workflows, define which events
    each state accepts and where they lead.
 3. **Context efficiency.** Keep a domain's rules easy to find from its
@@ -41,6 +42,17 @@ established rules as features, teams and AI models change.
    the requirement. Introduce a shared abstraction when real uses show
    what it needs to handle.
 
+## Where logic belongs
+
+Can a caller skip the browser and Go service, call the command directly and
+still get the right decision? Test that in SQL. Permissions, validation,
+calculations, state transitions and retry decisions must hold for every caller.
+
+For example, if approval requires an email, PostgreSQL records the approval
+and queues the email in the same transaction. After commit, Go calls the mail
+provider and passes the outcome to a database command. PostgreSQL decides
+whether to retry. The Go worker needs no approval rules or table write grants.
+
 ## Why statecharts belong in the database
 
 Consider the [approval example](starter/database/deploy/approval.sql).
@@ -52,6 +64,9 @@ Suppose the database commits the approval but the client loses the response.
 The reviewer can retry with the same key and get the result without applying
 the event twice. A fresh attempt to approve the same item is refused.
 The [database tests](starter/database/test/approval.sql) exercise both cases.
+The [command](starter/database/deploy/approval_result.sql) saves the resulting
+state in a receipt. A [multi-step test](starter/database/test/approval_result.sql)
+proves that a retry still returns the original result after another transition.
 
 For a new workflow, start by deciding who can send each event, which states
 accept it, and what a retry should do. Those decisions become the
@@ -68,7 +83,8 @@ agent misses an instruction.
   existing migrations and Sqitch plan entries stay intact.
 - [Shared pgTAP checks](managed/.scaffold/db/guardrails.sql) inspect the
   database for missing row-level security, tables exposed through the API
-  schema, and functions that anyone can execute.
+  schema, and functions that anyone can execute. They also check whether API
+  roles can access private schemas or write directly to tables or views.
 - `make ci` deploys, reverts and redeploys migrations in a disposable
   environment, then exercises the database and HTTP API. Product teams add
   tests for the business rules only they can define.
@@ -135,6 +151,12 @@ Review the diff and wire in the pieces you want to use. For example, point
 your existing `AGENTS.md` at `.scaffold/agent/engineering.md`. The starter's
 Makefile, example migrations, workflow configuration, and application code
 are copied only when creating a new project.
+
+When upgrading, check grants for roles with `USAGE` on `api`, including
+inherited and column grants. Route writes through commands before revoking
+direct access. Projects still using the original approval example can append
+the `approval_result` Sqitch change and copy its test. Check that every
+approval has a distinct, existing machine on shard 1 before deploying.
 
 ## Choose when to update
 

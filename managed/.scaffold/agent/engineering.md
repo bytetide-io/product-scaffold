@@ -9,10 +9,15 @@
   confirmed behavior in the relevant tests.
 - Prefer the simplest change that satisfies the requirement. Reuse existing
   patterns and avoid abstractions or dependencies for hypothetical needs.
-- PostgreSQL owns authorization, application rules, and lifecycle transitions.
-  Expose reads as security-invoker views and writes as explicit functions in
+- Implement every product rule that can run in PostgreSQL there. This includes
+  authorization, validation, calculations, eligibility, lifecycle transitions,
+  deduplication and retry outcomes. Prove behavior by calling SQL directly
+  as the caller's role with no Go process or browser running.
+- Expose reads as security-invoker views and writes as explicit functions in
   the PostgREST `api` schema. Keep tables in private schemas and require
-  enabled and forced RLS on every application table.
+  enabled and forced RLS on every application table. Grant callers only the
+  reads needed by views and EXECUTE on their commands. Never grant them
+  direct writes to tables or views, including individual columns.
 - Use statecharts for multi-step lifecycles. Test accepted and refused events
   and access as each applicable role. Keep network side effects out of SQL
   transactions. Store outbox entries in the transaction and dispatch after
@@ -20,8 +25,14 @@
 - Add each database change as a deploy, revert, and verify script. Keep merged
   migrations immutable. Make schema changes compatible with the running
   application before deploying new code.
-- Go handles external I/O. React renders the product and calls the API. Both
-  rely on PostgreSQL for authorization and business decisions.
+- Use Go only for work PostgreSQL cannot perform within this architecture,
+  such as external network calls, protocol handling and local tooling.
+  Identify that constraint in the PR. For example, SQL queues a delivery,
+  Go contacts the provider and reports the response to a command, and SQL
+  decides whether to retry. Never mirror rules in a handler or worker.
+- React collects input, calls PostgREST and renders results. Get permitted
+  actions and derived values from SQL. The command must recheck permission
+  and current state even when the UI offered the action.
 - Store times as timestamptz. Where money is needed, use integer minor units
   with an explicit currency. Load secrets from the environment or Secret
   Manager and keep them out of the repository and logs.

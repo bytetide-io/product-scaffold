@@ -1,5 +1,10 @@
 # Product starter
 
+Implement product rules in PostgreSQL. Expose reads through `api` views
+and changes through commands. React calls PostgREST directly. Use Go only
+when the work must leave the database, for example to call a provider.
+See the [engineering rules](.scaffold/agent/engineering.md).
+
 ```sh
 make setup
 make up
