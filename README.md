@@ -22,13 +22,24 @@ Even if it overlooks the rule, the database refuses a second approval.
 hold in mind to make a safe change.** The architecture should protect
 established rules as features, teams and AI models change.
 
-## Where the rules live
+## Six design principles
 
-PostgreSQL owns permissions, data integrity and lifecycle transitions. PostgREST exposes
-views for reads and explicit functions for writes. Go handles external
-services and tooling. React and TypeScript present the product to users.
-These boundaries give an agent a predictable place to make a change and
-a developer a predictable place to review it.
+1. **Database-centric architecture.** Enforce permissions and data integrity
+   in PostgreSQL. PostgREST exposes views and commands, Go handles external
+   services and tooling, and React and TypeScript present the product.
+2. **Explicit statecharts.** For multi-step workflows, define which events
+   each state accepts and where they lead.
+3. **Context efficiency.** Keep a domain's rules easy to find from its
+   commands and tests. Link to the schema or statechart instead of copying
+   it into a second specification that can drift.
+4. **Agent autonomy.** Let agents choose how to explore, plan and implement.
+   Ask when the evidence leaves a consequential business decision open.
+   For bulk approval, should one invalid item cancel the entire batch?
+5. **Deterministic verification.** Turn agreed behavior into repeatable
+   checks. Test refused operations and retries alongside successful ones.
+6. **Architectural simplicity.** Start with the smallest change that meets
+   the requirement. Introduce a shared abstraction when real uses show
+   what it needs to handle.
 
 ## Why statecharts belong in the database
 
@@ -61,6 +72,18 @@ agent misses an instruction.
 - `make ci` deploys, reverts and redeploys migrations in a disposable
   environment, then exercises the database and HTTP API. Product teams add
   tests for the business rules only they can define.
+
+### When to add a guardrail
+
+Start with a concrete failure and its consequences. If the problem is an
+ambiguous requirement, clarify it with the person who owns the decision.
+If a rule must hold for every caller, enforce it in the database. If the
+problem is a regression, add a focused test.
+
+Reserve a new hook for a meaningful mistake that simpler measures have
+failed to prevent. It should detect the mistake reliably, explain how to
+fix it and rarely interrupt valid work. Keep the check independent of the
+agent's planning process so different tools can reuse it.
 
 ## How projects improve together
 

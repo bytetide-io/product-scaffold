@@ -1,5 +1,14 @@
 # Engineering rules
 
+- Start with the relevant domain's existing commands, schema, statecharts
+  and tests. Follow dependencies as needed. Choose your own tools and
+  workflow, and resolve routine technical decisions independently.
+- If available evidence leaves a decision that materially affects behavior,
+  permissions or data integrity unresolved, ask a focused question before
+  implementing that part. Never silently invent business rules. Capture
+  confirmed behavior in the relevant tests.
+- Prefer the simplest change that satisfies the requirement. Reuse existing
+  patterns and avoid abstractions or dependencies for hypothetical needs.
 - PostgreSQL owns authorization, application rules, and lifecycle transitions.
   Expose reads as security-invoker views and writes as explicit functions in
   the PostgREST `api` schema. Keep tables in private schemas and require
@@ -16,7 +25,7 @@
 - Store times as timestamptz. Where money is needed, use integer minor units
   with an explicit currency. Load secrets from the environment or Secret
   Manager and keep them out of the repository and logs.
-- Use one issue per PR. Run `make check` and `make ci` on the proposed commit.
+- Use one issue per PR. Run `make ci` on the proposed commit.
   Have an independent reviewer inspect that commit before merging. Review
   Terraform plans for deletion, replacement, or IAM changes before any apply.
 
