@@ -1,12 +1,22 @@
 {
   "permissions": {
-    "deny": ["Bash(terraform apply *)", "Bash(terraform destroy *)", "Read(./.env)", "Read(./.env.*)"]
+    "deny": [
+      "Bash(terraform apply *)",
+      "Bash(terraform destroy *)",
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
   },
   "hooks": {
     "PreToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit",
-        "hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.scaffold/agent/guard_edits.py\""}]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "go -C \"$CLAUDE_PROJECT_DIR/.scaffold/cli\" run . guard || exit 2"
+          }
+        ]
       }
     ]
   }

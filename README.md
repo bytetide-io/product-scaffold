@@ -1,19 +1,78 @@
 # Product Scaffold
 
-A versioned starting point for database-first products built with coding
-agents. The example combines PostgreSQL 18, PostgREST, Sqitch, pgTAP,
-pg_statecharts, Go, React and TypeScript. GitHub Actions runs the same checks
-as a local project. The Terraform starter includes a Cloud Run gateway with
-a dedicated runtime identity and Secret Manager references.
+Product Scaffold gives new software projects a shared architecture and a
+set of automated checks for developers and AI coding agents. The goal is
+for every project to inherit the engineering lessons of the projects that
+came before it, starting with its first commit.
+
+## Why this scaffold exists
+
+A feature can work in the browser and still break a business rule when a
+background job runs, a request is retried, or a second client calls the API.
+As more developers and agents change the product, keeping separate copies
+of those rules in sync gets harder.
+
+**Put each rule where every caller has to obey it.** PostgreSQL owns
+permissions, data integrity and lifecycle transitions. PostgREST exposes
+views for reads and explicit functions for writes. Go handles external
+services and tooling. React and TypeScript present the product to users.
+These boundaries give an agent a predictable place to make a change and
+a developer a predictable place to review it.
+
+## Why statecharts belong in the database
+
+Consider the [approval example](starter/database/deploy/approval.sql).
+A reviewer sends an `approve` event with a request key. The database checks
+the event against a statechart defined with pg_statecharts. An approval
+can move from `pending` to `approved`, and `approved` is final.
+
+Suppose the database commits the approval but the client loses the response.
+The reviewer can retry with the same key and get the result without applying
+the event twice. A fresh attempt to approve the same item is refused.
+The [database tests](starter/database/test/approval.sql) exercise both cases.
+
+For a new workflow, start by deciding who can send each event, which states
+accept it, and what a retry should do. Those decisions become the
+statechart, permissions and tests that guide the implementation.
+
+## How the harness keeps the architecture consistent
+
+The [engineering rules](managed/.scaffold/agent/engineering.md) explain
+how to work in the project. Automated checks catch mistakes even when an
+agent misses an instruction.
+
+- The Claude edit hook blocks edits to local `.env` files and migration scripts
+  already on the main branch. Pull request CI independently checks that
+  existing migrations and Sqitch plan entries stay intact.
+- [Shared pgTAP checks](managed/.scaffold/db/guardrails.sql) inspect the
+  database for missing row-level security, tables exposed through the API
+  schema, and functions that anyone can execute.
+- `make ci` deploys, reverts and redeploys migrations in a disposable
+  environment, then exercises the database and HTTP API. Product teams add
+  tests for the business rules only they can define.
+
+## How projects improve together
+
+Each product owns its application code and migrations. Shared tooling and
+checks live in `.scaffold/` and are pinned by `scaffold.lock`. When one team
+finds a mistake that could recur elsewhere, it can contribute a regression
+check here. New projects inherit that check from the next release. Existing
+teams can review and adopt it on their own schedule.
 
 ## Create a project
 
-From this repository, run the following with Git and Python 3.9+.
+Replace `<release-tag>` with a published tag from `git tag --list`. Each tag
+installs its own files. Tags through v0.1.1 still include Python tooling.
+The CLI reads tags from `SCAFFOLD_SOURCE` or the current directory if unset.
+
+Build the CLI from this checkout with Git and Go 1.26+ on macOS or Linux.
 The generated app also needs Docker Compose v2, GNU Make, Node 22.12+ with
-npm, and Go 1.26 or newer. Terraform is needed for infrastructure validation.
+npm. Terraform is needed for infrastructure validation.
 
 ```sh
-python3 scaffold.py new ../my-product v0.1.0
+export SCAFFOLD_SOURCE="$PWD"
+go -C managed/.scaffold/cli build -o "$SCAFFOLD_SOURCE/scaffold" .
+"$SCAFFOLD_SOURCE/scaffold" new ../my-product <release-tag>
 cd ../my-product
 make setup
 make ci
@@ -29,10 +88,10 @@ For the Go HTTP service, run `make go-dev` in another terminal.
 
 ## Adopt in an existing project
 
-From the existing project's root, on a regular Git branch:
+With the CLI built and `SCAFFOLD_SOURCE` pointing to its checkout, run from the existing project's root, on a regular Git branch:
 
 ```sh
-python3 /path/to/product-scaffold/scaffold.py adopt . v0.1.0
+"$SCAFFOLD_SOURCE/scaffold" adopt . <release-tag>
 git add -- .scaffold scaffold.lock
 git diff --cached
 ```
@@ -50,7 +109,7 @@ switch to a branch and run the updater with the release you want to adopt:
 
 ```sh
 git switch -c scaffold-upgrade
-python3 /path/to/product-scaffold/scaffold.py update . <release-tag>
+"$SCAFFOLD_SOURCE/scaffold" update . <release-tag>
 git add -- .scaffold scaffold.lock
 git diff --cached
 ```
@@ -69,6 +128,29 @@ the agent harness, plus an independently usable Cloud Run module. Production
 identity, state backends, the Cloud SQL and PostgREST deployment, and release
 approvals are configured in the adopting product.
 
+## Run the harness
+
+From a generated project root, the built CLI supports these commands.
+
+- `scaffold check` runs `make check` for Go and web checks.
+- `scaffold test` runs `make ci` including the disposable database and API tests.
+- `scaffold verify BASE` checks committed migrations and the Sqitch plan against a Git revision.
+- `scaffold guard` reads a Claude hook event from stdin and exits 2 for blocked edits.
+- `scaffold api-test` checks the public fixture and private table using `API_URL`.
+
+Use the full binary path above or put the binary on PATH. Generated projects
+use their own pinned Go source for hooks and CI without installing a binary.
+
+### Upgrade from the Python harness
+
+In the same PR as the first Go update, port the hook in
+`starter/.claude/settings.json`, the migration check in
+`starter/.github/workflows/ci.yml`, and the check and api-test targets in
+`starter/Makefile` from the selected tag. The update removes the old managed
+scripts. Retire `database/test_api.py` after moving any custom assertions
+to product tests. The built-in API check assumes the starter approval fixture.
+Run `make ci` and verify that editing a tracked migration is blocked.
+
 ## Contribute
 
 Product teams send reusable improvements to the scaffold through an upstream
@@ -77,8 +159,8 @@ starter files, explain how existing products can adopt the improvement.
 The shared agent instructions spell out the process.
 [Engineering rules](managed/.scaffold/agent/engineering.md#improve-the-scaffold-upstream)
 
-Run `python3 -m unittest discover -s tests` from a committed checkout. The
-tests create two local release tags in a temporary clone and prove creation,
+Run `go -C managed/.scaffold/cli test -race ./...` from this checkout. The
+tests create two local release tags in a temporary repository and prove creation,
 adoption, updates, and preservation of local edits. For a release, also
 generate a product and run `make setup ci tf-check`. Use a new tag for each
 release and leave published tags in place.

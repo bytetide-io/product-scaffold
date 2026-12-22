@@ -12,6 +12,7 @@ setup:
 	$(NPM) ci
 
 check:
+	cd .scaffold/cli && test -z "$$(gofmt -l .)" && $(GO) vet ./... && $(GO) test ./...
 	cd go && test -z "$$(gofmt -l cmd)" && $(GO) vet ./... && $(GO) test -race ./...
 	$(NPM) run build
 
@@ -35,7 +36,7 @@ db-roundtrip: db-deploy
 	$(COMPOSE) up -d api
 
 api-test:
-	API_URL=http://$$($(COMPOSE) port api 3000) python3 database/test_api.py
+	API_URL=http://$$($(COMPOSE) port api 3000) $(GO) -C .scaffold/cli run . api-test
 
 web-dev:
 	VITE_API_URL=http://127.0.0.1:$(API_PORT) $(NPM) run dev

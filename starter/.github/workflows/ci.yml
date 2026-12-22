@@ -28,6 +28,8 @@ jobs:
       - if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: python3 .scaffold/db/history.py "$BASE"
+        run: |
+          go -C .scaffold/cli build -o "$RUNNER_TEMP/scaffold" .
+          "$RUNNER_TEMP/scaffold" verify "$BASE"
       - run: make setup
       - run: make ci tf-check
