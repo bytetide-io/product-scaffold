@@ -184,6 +184,15 @@ func apply(source, root string, update bool, next manifest, files map[string]*fi
 		if _, ok := files[name]; !ok || !strings.HasPrefix(name, ".scaffold/") {
 			return 0, errors.New("--keep requires a managed file")
 		}
+		if !update {
+			local, err := current(root, name)
+			if err != nil {
+				return 0, err
+			}
+			if local == nil {
+				return 0, fmt.Errorf("cannot keep missing local file %s during adoption", name)
+			}
+		}
 	}
 	next.Overrides = append(next.Overrides, old.Overrides...)
 	next.Overrides = append(next.Overrides, keep...)
@@ -230,6 +239,9 @@ func apply(source, root string, update bool, next manifest, files map[string]*fi
 }
 
 func install(source, cmd, root, tag string, keep []string) (int, error) {
+	if cmd == "new" && len(keep) != 0 {
+		return 0, errors.New("--keep is only available for adopt and update")
+	}
 	m, files, err := release(source, tag, cmd == "new")
 	if err != nil {
 		return 0, err

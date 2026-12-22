@@ -53,6 +53,9 @@ func TestRelease(t *testing.T) {
 	}
 	t.Setenv("SCAFFOLD_SOURCE", src)
 	p := t.TempDir()
+	if err := run([]string{"new", p, "v1.0.0", "--keep", hook[1:]}); err == nil || !strings.Contains(err.Error(), "--keep") {
+		t.Fatalf("expected new to reject --keep, got %v", err)
+	}
 	require(t, run([]string{"new", p, "v1.0.0"}))
 	put(t, p+"/README.md", "local")
 	require(t, run([]string{"update", p, "v1.1.0"}))
@@ -84,6 +87,16 @@ func TestRelease(t *testing.T) {
 	require(t, run(args))
 	if read(t, p+rules) != "local" || read(t, p+"/Makefile") != "existing" || read(t, p+hook) != "v1.1.0" {
 		t.Fatal("incorrect override")
+	}
+
+	p = repo(t)
+	if run([]string{"adopt", p, "v1.0.0", "--keep", hook[1:]}) == nil {
+		t.Fatal("adopt allowed keeping a missing file")
+	}
+	put(t, p+hook, "owned")
+	require(t, run([]string{"adopt", p, "v1.0.0", "--keep", hook[1:]}))
+	if read(t, p+hook) != "owned" {
+		t.Fatal("adopt replaced an existing override")
 	}
 
 	p = repo(t)

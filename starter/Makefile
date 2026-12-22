@@ -29,12 +29,6 @@ db-deploy:
 db-test:
 	$(COMPOSE) exec -T db sh -ec 'pg_prove -U postgres -d starter /guardrails.sql /tests/*.sql'
 
-db-roundtrip: db-deploy
-	$(COMPOSE) stop api
-	$(SQITCH) revert -y
-	$(SQITCH) deploy --verify
-	$(COMPOSE) up -d api
-
 api-test:
 	API_URL=http://$$($(COMPOSE) port api 3000) $(GO) -C .scaffold/cli run . api-test
 

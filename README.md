@@ -67,6 +67,10 @@ The [database tests](starter/database/test/approval.sql) exercise both cases.
 The [command](starter/database/deploy/approval_result.sql) saves the resulting
 state in a receipt. A [multi-step test](starter/database/test/approval_result.sql)
 proves that a retry still returns the original result after another transition.
+The [chart constraints](starter/database/deploy/approval_chart.sql) require the
+machine and its states to belong to the same version of the approval chart.
+A [concurrency test](starter/database/test/ci/approval_concurrency.sql) holds
+one transaction open while a retry and a second approval wait for its lock.
 
 For a new workflow, start by deciding who can send each event, which states
 accept it, and what a retry should do. Those decisions become the
@@ -85,6 +89,9 @@ agent misses an instruction.
   database for missing row-level security, tables exposed through the API
   schema, and functions that anyone can execute. They also check whether API
   roles can access private schemas or write directly to tables or views.
+  New product schemas are discovered automatically. The RLS and function checks
+  exclude PostgreSQL internals, extension members, Sqitch and the statechart
+  engine. Keep product objects in their own schemas.
 - `make ci` deploys, reverts and redeploys migrations in a disposable
   environment, then exercises the database and HTTP API. Product teams add
   tests for the business rules only they can define.
@@ -132,8 +139,9 @@ make web-dev
 
 Vite prints the browser URL. The approvals page reads an anonymous sample
 through PostgREST. Reviewers are exercised in pgTAP, with no reviewer
-credentials exposed in the example. `make ci` uses a separate Compose
-project and cleans it up. `make down` stops your development stack.
+credentials exposed in the example. Both `make ci` and `make db-roundtrip`
+create their own disposable Compose project, even when you pass a project
+name to Make. `make down` stops your development stack.
 For the Go HTTP service, run `make go-dev` in another terminal.
 
 ## Adopt in an existing project
@@ -155,8 +163,17 @@ are copied only when creating a new project.
 When upgrading, check grants for roles with `USAGE` on `api`, including
 inherited and column grants. Route writes through commands before revoking
 direct access. Projects still using the original approval example can append
-the `approval_result` Sqitch change and copy its test. Check that every
-approval has a distinct, existing machine on shard 1 before deploying.
+the `approval_result` and `approval_chart` Sqitch changes in order and copy
+their tests. Check that every approval has a distinct machine on shard 1
+using an `approval` chart and that all state rows match their machines'
+chart IDs. The chart migration validates existing data and adds unique
+indexes on engine tables. Schedule it with those locks in mind.
+
+Remove the old `db-roundtrip` recipe and its `db-deploy` prerequisite
+from the product Makefile. The shared `.scaffold/ci.mk` now owns the target.
+Copy `database/test/ci/approval_concurrency.sql` if you retain the example.
+Tests under `database/test/ci/` run only in the disposable stack and can commit
+changes. The concurrency test uses the PostgreSQL dblink extension there.
 
 ## Choose when to update
 
@@ -176,8 +193,9 @@ match the installed baseline. It preserves local edits to files the release
 leaves alone. If a local change overlaps an upstream change, the command
 reports the paths before writing anything. Move your customization into a
 product file or use `--keep .scaffold/path/to/file` to take ownership of that
-shared file permanently. Once you've reviewed the diff, run your usual CI
-and merge when you are ready.
+shared file permanently. During adoption, `--keep` requires an existing local
+file. The `new` command always installs the complete release. Once you've
+reviewed the diff, run your usual CI and merge when you are ready.
 
 The first release covers local development, database checks, starter CI and
 the agent harness, plus an independently usable Cloud Run module. Production
@@ -217,8 +235,10 @@ The shared agent instructions spell out the process.
 
 Run `go -C managed/.scaffold/cli test -race ./...` from this checkout. The
 tests create two local release tags in a temporary repository and prove creation,
-adoption, updates, and preservation of local edits. For a release, also
-generate a product and run `make setup ci tf-check`. Use a new tag for each
-release and leave published tags in place.
+adoption, updates, and preservation of local edits. For a release, generate a
+fresh product and run `make setup`, `sh "$SCAFFOLD_SOURCE/tests/check-generated.sh"`
+and `make tf-check` from its root. The script runs CI, checks that development
+data survives both rollback targets and exercises the checks on new schemas.
+Use a new tag for each release and leave published tags in place.
 
 Apache-2.0. The vendored pg_statecharts SQL carries its upstream MIT license.

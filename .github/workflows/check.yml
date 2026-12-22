@@ -32,5 +32,5 @@ jobs:
       - working-directory: /tmp/scaffold-example
         run: |
           make setup
-          make ci
+          sh "$GITHUB_WORKSPACE/tests/check-generated.sh"
           make tf-check

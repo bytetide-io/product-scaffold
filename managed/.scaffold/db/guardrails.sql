@@ -1,9 +1,25 @@
 BEGIN;
 SELECT plan(6);
+
+-- Discover product schemas at test time. Sqitch owns its registry and the
+-- statechart engine has its own table policies. Still check API access to both.
+CREATE TEMP VIEW product_schemas AS
+SELECT oid, nspname FROM pg_namespace
+WHERE nspname !~ '^pg_' AND nspname <> 'information_schema';
+
+-- public can contain product objects alongside pgTAP and other extensions.
+CREATE TEMP VIEW product_relations AS
+SELECT c.oid, c.relkind, c.relrowsecurity, c.relforcerowsecurity, n.nspname
+FROM pg_class c JOIN product_schemas n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r','p','v','f') AND NOT EXISTS (
+  SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+    AND d.objid = c.oid AND d.deptype = 'e'
+);
+
 SELECT is_empty($$
-  SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname IN ('app', 'ref', 'auth', 'api') AND c.relkind IN ('r','p')
-    AND NOT (c.relrowsecurity AND c.relforcerowsecurity)
+  SELECT oid::regclass FROM pg_temp.product_relations
+  WHERE nspname NOT IN ('fsm','sqitch') AND relkind IN ('r','p')
+    AND NOT (relrowsecurity AND relforcerowsecurity)
 $$, 'application tables enable and force row-level security');
 SELECT is_empty($$
   SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -15,8 +31,11 @@ SELECT is_empty($$
     AND NOT coalesce(c.reloptions @> ARRAY['security_invoker=true'], false)
 $$, 'API views run as the caller');
 SELECT is_empty($$
-  SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE n.nspname IN ('app', 'ref', 'auth', 'api') AND (
+  SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_temp.product_schemas n ON n.oid = p.pronamespace
+  WHERE n.nspname NOT IN ('fsm','sqitch') AND NOT EXISTS (
+    SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+      AND d.objid = p.oid AND d.deptype = 'e'
+  ) AND (
     EXISTS (
       SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
       WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
@@ -40,19 +59,18 @@ SELECT is_empty($$
   SELECT r.rolname FROM pg_temp.api_callers r
   WHERE r.rolbypassrls OR pg_has_role(r.oid, r.api_owner, 'SET')
     OR has_schema_privilege(r.oid, r.api_schema, 'CREATE')
+    OR has_schema_privilege(r.oid, 'public', 'CREATE')
     OR EXISTS (
-      SELECT FROM pg_namespace n WHERE n.nspname IN ('app','ref','auth','fsm')
+      SELECT FROM pg_temp.product_schemas n WHERE n.nspname NOT IN ('api','public')
         AND has_schema_privilege(r.oid, n.oid, 'USAGE, CREATE')
     )
 $$, 'API callers cannot bypass RLS, create API objects or access private schemas');
 
 SELECT is_empty($$
   SELECT r.rolname, c.oid::regclass
-  FROM pg_temp.api_callers r CROSS JOIN pg_class c
-  JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname IN ('app','ref','auth','fsm','api') AND c.relkind IN ('r','p','v','f')
-    AND (has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE')
-      OR has_table_privilege(r.oid, c.oid, 'DELETE, TRUNCATE, TRIGGER'))
+  FROM pg_temp.api_callers r CROSS JOIN pg_temp.product_relations c
+  WHERE has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE')
+     OR has_table_privilege(r.oid, c.oid, 'DELETE, TRUNCATE, TRIGGER')
 $$, 'API callers write only through commands. Revoke table, column and view write grants');
 SELECT * FROM finish();
 ROLLBACK;

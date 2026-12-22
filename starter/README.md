@@ -18,7 +18,13 @@ idempotency, and anonymous permissions as actual database roles. Replace the
 sample with a forward migration once it has been deployed to a shared system.
 
 `make check` checks Go and builds the web app. `make ci` also starts the local
-stack, proves Sqitch reverts, runs pgTAP, and checks the HTTP API. It creates a disposable database and chooses a free API port. `make down` stops containers and preserves data.
+stack, proves Sqitch reverts, runs pgTAP, and checks the HTTP API. It creates
+a disposable database and chooses a free API port. `make db-roundtrip` runs
+just the migration checks in its own disposable database. Both targets ignore
+the development project name and clean up when done. Tests in
+`database/test/ci/` can commit changes and run only during `make ci`.
+The concurrency test uses dblink to run three reviewer sessions against the
+private fixture. `make down` stops development containers and preserves data.
 Use `API_PORT=3301` to run the API on a different port. Go runs separately via
 `make go-dev` with its health check at `http://localhost:8080/healthz`.
 
