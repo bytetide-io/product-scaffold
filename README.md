@@ -1,19 +1,30 @@
 # Product Scaffold
 
-Product Scaffold gives new software projects a shared architecture and a
-set of automated checks for developers and AI coding agents. The goal is
-for every project to inherit the engineering lessons of the projects that
-came before it, starting with its first commit.
+**We believe database-centric development and explicit statecharts give
+AI coding agents a stronger foundation for building reliable software.**
 
-## Why this scaffold exists
+Product Scaffold puts that belief into practice. PostgreSQL enforces what
+must always be true about the data. Statecharts define which events can
+move a workflow from one state to another. Each new project starts with a
+working example and automated checks that developers and agents can extend.
 
-A feature can work in the browser and still break a business rule when a
-background job runs, a request is retried, or a second client calls the API.
-As more developers and agents change the product, keeping separate copies
-of those rules in sync gets harder.
+## Why this matters for agentic coding
 
-**Put each rule where every caller has to obey it.** PostgreSQL owns
-permissions, data integrity and lifecycle transitions. PostgREST exposes
+Imagine asking an agent to add bulk approval to a product. The existing
+screen hides the Approve button after a decision. Will the agent notice
+that rule when it writes a background job that never loads the screen?
+
+With the rule encoded in a statechart and enforced by PostgreSQL, the agent
+can inspect the allowed transitions and reuse the same approval command.
+Even if it overlooks the rule, the database refuses a second approval.
+
+**Our goal is to reduce how much of the codebase a developer or agent must
+hold in mind to make a safe change.** The architecture should protect
+established rules as features, teams and AI models change.
+
+## Where the rules live
+
+PostgreSQL owns permissions, data integrity and lifecycle transitions. PostgREST exposes
 views for reads and explicit functions for writes. Go handles external
 services and tooling. React and TypeScript present the product to users.
 These boundaries give an agent a predictable place to make a change and
