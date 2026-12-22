@@ -1,0 +1,34 @@
+name: Verify scaffold
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m unittest discover -s tests
+      - run: |
+          git tag v0.0.0
+          python3 scaffold.py new /tmp/scaffold-example v0.0.0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: starter/go/go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: starter/.nvmrc
+          cache: npm
+          cache-dependency-path: starter/web/package-lock.json
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.6
+          terraform_wrapper: false
+      - working-directory: /tmp/scaffold-example
+        run: |
+          make setup
+          make ci
+          make tf-check

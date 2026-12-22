@@ -1,0 +1,21 @@
+# Engineering rules
+
+- PostgreSQL owns authorization, application rules, and lifecycle transitions.
+  Expose reads as security-invoker views and writes as explicit functions in
+  the PostgREST `api` schema. Keep tables in private schemas and require
+  enabled and forced RLS on every application table.
+- Use statecharts for multi-step lifecycles. Test accepted and refused events
+  and access as each applicable role. Keep network side effects out of SQL
+  transactions. Store outbox entries in the transaction and dispatch after
+  commit. Use request keys for retryable events and money movement.
+- Add each database change as a deploy, revert, and verify script. Keep merged
+  migrations immutable. Make schema changes compatible with the running
+  application before deploying new code.
+- Go handles external I/O. React renders the product and calls the API. Both
+  rely on PostgreSQL for authorization and business decisions.
+- Store times as timestamptz. Where money is needed, use integer minor units
+  with an explicit currency. Load secrets from the environment or Secret
+  Manager and keep them out of the repository and logs.
+- Use one issue per PR. Run `make check` and `make ci` on the proposed commit.
+  Have an independent reviewer inspect that commit before merging. Review
+  Terraform plans for deletion, replacement, or IAM changes before any apply.

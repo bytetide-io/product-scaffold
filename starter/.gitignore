@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.terraform/
+*.tfstate*
+*.tfvars
+!*.tfvars.example
+.DS_Store

@@ -1,0 +1,4 @@
+version: 0.2.0
+commit: 231c1ae04784abfcd2dd84e77998fe34e00250c1
+source: https://github.com/kronor-io/statecharts
+licence: MIT

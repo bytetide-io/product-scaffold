@@ -1,0 +1,36 @@
+services:
+  db:
+    build: .scaffold/db
+    environment:
+      POSTGRES_PASSWORD: local-postgres-only
+      POSTGRES_DB: starter
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres -d starter]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+      - ./database/test:/tests:ro
+      - ./.scaffold/db/guardrails.sql:/guardrails.sql:ro
+  sqitch:
+    image: ${SQITCH_IMAGE:?Use make up or pass .scaffold/images.env to Compose}
+    profiles: [tools]
+    working_dir: /repo
+    entrypoint: [sqitch]
+    environment:
+      PGPASSWORD: local-postgres-only
+    volumes:
+      - ./database:/repo:ro
+  api:
+    image: ${POSTGREST_IMAGE:?Use make up or pass .scaffold/images.env to Compose}
+    environment:
+      PGRST_DB_URI: postgres://api_authenticator:local-postgrest-only@db:5432/starter
+      PGRST_DB_SCHEMAS: api
+      PGRST_DB_ANON_ROLE: app_anon
+      PGRST_DB_MAX_ROWS: 1000
+    ports:
+      - "127.0.0.1:${API_PORT-3300}:3000"
+volumes:
+  pgdata:
