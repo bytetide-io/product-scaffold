@@ -66,7 +66,7 @@ ci-approval-api-test:
 	PGRST_JWT_SECRET=$$(node -p "require('node:crypto').randomBytes(32).toString('hex')"); \
 	export PGRST_JWT_SECRET; \
 	$(COMPOSE) up -d api; \
-	$(MAKE) api-test; \
+	$(MAKE_COMMAND) api-test; \
 	address=$$($(COMPOSE) port api 3000); \
 	fixture=$$($(PSQL) < tools/http-fixture.sql); \
 	API_URL="http://$$address" APPROVAL_FIXTURE="$$fixture" node tools/http-test.cjs

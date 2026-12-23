@@ -91,7 +91,12 @@ function generate(file, mode) {
       'INSERT INTO fsm.state(statechart_id,id,name,is_initial,is_final) SELECT ' + lookup + ',s.id,s.id,s.i,s.f FROM (' + stateSQL + ') s(id,i,f);\n' +
       'INSERT INTO fsm.transition(statechart_id,source_state,event,target_state) SELECT ' + lookup + ',e.* FROM (' + edgeSQL + ') e;\nCOMMIT;\n',true)
     emit('database/revert/' + change + '.sql',header +
-      'SELECT 1 / (NOT EXISTS (SELECT FROM fsm.state_machine WHERE statechart_id = ' + lookup + '))::int;\n' +
+      '-- Block new machine references before checking for live machines.\n' +
+      'SELECT id FROM fsm.statechart WHERE ' + where + ' FOR UPDATE;\n' +
+      'DO $$ BEGIN\n' +
+      '  IF EXISTS (SELECT FROM fsm.state_machine WHERE statechart_id = ' + lookup + ') THEN\n' +
+      "    RAISE EXCEPTION 'cannot revert chart with live machines';\n" +
+      '  END IF;\nEND $$;\n' +
       'DELETE FROM fsm.statechart WHERE ' + where + ';\nCOMMIT;\n',true)
     emit('database/verify/' + change + '.sql',header + count + verify + 'ROLLBACK;\n',true)
     if (!fs.readFileSync('database/sqitch.plan','utf8').split('\n').some(l => l.startsWith(change + ' '))) {
