@@ -5,3 +5,4 @@ core 2026-12-22T00:00:00Z Scaffold <scaffold@example.invalid> # Private schemas 
 approval [core] 2026-12-22T00:01:00Z Scaffold <scaffold@example.invalid> # Sample approval workflow
 approval_result [approval] 2026-12-22T00:02:00Z Scaffold <scaffold@example.invalid> # Bind each approval to one machine and replay its recorded result
 approval_chart [approval_result] 2026-12-22T00:03:00Z Scaffold <scaffold@example.invalid> # Require an approval statechart for every approval machine
+delivery [approval_chart] 2026-12-23T03:00:00Z Scaffold <scaffold@example.invalid> # Scoped review and durable approval notifications

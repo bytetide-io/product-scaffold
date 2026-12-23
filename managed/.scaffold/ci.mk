@@ -16,10 +16,17 @@ ci db-roundtrip:
 	compose run --rm -T sqitch revert -y; \
 	compose run --rm -T sqitch deploy --verify; \
 	if [ "$@" = ci ]; then \
+		if [ -n "$(CI_DB_CHECK_TARGET)" ]; then \
+			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= $(CI_DB_CHECK_TARGET); \
+		fi; \
 		$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= db-test; \
 		if [ -n "$(wildcard database/test/ci/*.sql)" ]; then \
 			compose exec -T db sh -ec 'pg_prove -U postgres -d starter /tests/ci/*.sql'; \
 		fi; \
-		compose up -d api; \
-		$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= api-test; \
+		if [ -n "$(CI_API_TEST_TARGET)" ]; then \
+			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= $(CI_API_TEST_TARGET); \
+		else \
+			compose up -d api; \
+			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= api-test; \
+		fi; \
 	fi

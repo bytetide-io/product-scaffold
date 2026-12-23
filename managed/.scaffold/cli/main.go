@@ -29,10 +29,12 @@ func run(args []string) error {
 			return guard()
 		case "api-test":
 			return apiTest(os.Getenv("API_URL"))
-		case "check", "test":
-			target := "check"
+		case "check", "test", "inspect", "diagrams":
+			target := args[0]
 			if args[0] == "test" {
 				target = "ci"
+			} else if args[0] == "diagrams" {
+				target = "charts-preview"
 			}
 			c := exec.Command("make", target)
 			c.Stdout = os.Stdout
@@ -62,7 +64,7 @@ func run(args []string) error {
 		}
 		return err
 	}
-	return errors.New("usage: scaffold new PROJECT TAG | {adopt|update} PROJECT TAG [--keep PATH]... | verify BASE | guard | api-test | check | test")
+	return errors.New("usage: scaffold new PROJECT TAG | {adopt|update} PROJECT TAG [--keep PATH]... | verify BASE | guard | api-test | check | test | inspect | diagrams")
 }
 
 func git(root string, args ...string) ([]byte, error) {
@@ -77,7 +79,7 @@ func git(root string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-var scripts = []string{"database/deploy", "database/revert", "database/verify", "database/vendor"}
+var scripts = []string{"database/deploy", "database/revert", "database/verify", "database/vendor", "charts"}
 
 func history(base string) error {
 	if base == "" || strings.HasPrefix(base, "-") {

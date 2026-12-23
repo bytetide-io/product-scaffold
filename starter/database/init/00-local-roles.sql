@@ -5,3 +5,6 @@ CREATE ROLE app_reviewer NOLOGIN;
 CREATE ROLE api_authenticator LOGIN NOINHERIT PASSWORD 'local-postgrest-only';
 GRANT app_anon TO api_authenticator;
 CREATE EXTENSION pgtap;
+CREATE ROLE app_dispatcher NOLOGIN;
+CREATE ROLE app_member NOLOGIN;
+GRANT app_dispatcher, app_member TO api_authenticator;

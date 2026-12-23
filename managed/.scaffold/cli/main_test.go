@@ -122,8 +122,9 @@ func TestGuards(t *testing.T) {
 	const plan = "database/sqitch.plan"
 	put(t, plan, "one\n")
 	put(t, script, "original")
+	put(t, "charts/review-1.0.0.scxml", "published")
 	commit(t, root, "base")
-	for _, name := range []string{".env", "sub/.env.local", script} {
+	for _, name := range []string{".env", "sub/.env.local", script, "charts/review-1.0.0.scxml"} {
 		if checkEdit(root, name) == nil {
 			t.Errorf("allowed %s", name)
 		}

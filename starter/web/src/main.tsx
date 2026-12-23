@@ -3,13 +3,13 @@ import i18n from "i18next";
 import { createRoot } from "react-dom/client";
 import { initReactI18next, useTranslation } from "react-i18next";
 
-type Approval = { id: string; title: string; state: string };
+import { parseApprovals, selection, type Approval } from "./approvals.generated";
 
 async function loadApprovals(): Promise<Approval[]> {
   const api = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:3300";
-  const response = await fetch(`${api}/approvals?select=id,title,state`);
+  const response = await fetch(`${api}/approvals?select=${selection}`);
   if (!response.ok) throw new Error(`Approvals request failed (${response.status})`);
-  return response.json();
+  return parseApprovals(await response.json());
 }
 
 function Approvals() {

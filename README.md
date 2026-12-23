@@ -206,6 +206,8 @@ approvals are configured in the adopting product.
 
 From a generated project root, the built CLI supports these commands.
 
+- `scaffold inspect` shows the live approval schema, grants, workflows and delivery backlog after `make up`.
+- `scaffold diagrams` generates an offline interactive preview for each SCXML file.
 - `scaffold check` runs `make check` for Go and web checks.
 - `scaffold test` runs `make ci` including the disposable database and API tests.
 - `scaffold verify BASE` checks committed migrations and the Sqitch plan against a Git revision.
@@ -242,3 +244,21 @@ data survives both rollback targets and exercises the checks on new schemas.
 Use a new tag for each release and leave published tags in place.
 
 Apache-2.0. The vendored pg_statecharts SQL carries its upstream MIT license.
+
+## Approval reference and adoption
+
+See the [rendered statechart](starter/charts/approval-1.0.0.md) and
+[starter guide](starter/README.md#review-an-approval-change). The new reference
+adds signed, assignment-scoped review, durable provider delivery, runtime response
+checks, diagrams and a live schema inspector. Run the generated project's checks
+against the candidate commit before tagging. A tag is required to distribute it.
+
+Existing projects should adopt this in a dedicated upgrade PR. Take the shared
+update, then port the starter Makefile, charts, tools, web dependencies and generated
+contract, worker, Compose changes and tests together if retaining the example.
+Before deploying delivery, provision app_member and app_dispatcher as NOLOGIN roles
+and grant them to api_authenticator. Docker init scripts only run on new volumes.
+Append the delivery change and its scripts after approval_chart. The new trigger
+queues future approvals only. Keep internal app_reviewer out of JWT roles.
+Review provider deduplication, tenant assignments, operating thresholds and the
+[deployment checklist](starter/infra/README.md) before enabling the worker.

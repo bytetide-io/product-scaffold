@@ -38,3 +38,47 @@ for failure in 'application tables' 'application functions' 'API callers cannot'
     exit 1
   fi
 done
+
+# Exercise the generator's non-legacy path against the actual vendored engine.
+# Keep temporary chart files outside the project's tracked chart directory.
+(
+  root=$PWD
+  sandbox=$(mktemp -d)
+  trap 'rm -rf "$sandbox"' EXIT
+  cd "$sandbox"
+  mkdir -p charts database/deploy database/revert database/verify
+  cp "$root/charts/approval-1.0.0.scxml" charts/approval-2.0.0.scxml
+  echo 'chart_approval_2_0_0 [delivery]' > database/sqitch.plan
+  node "$root/tools/charts.cjs" generate
+  node "$root/tools/charts.cjs" check
+  cd "$root"
+  sql < "$sandbox/database/deploy/chart_approval_2_0_0.sql"
+  sql < "$sandbox/database/verify/chart_approval_2_0_0.sql"
+  sql <<'SQL'
+BEGIN;
+SET LOCAL ROLE app_owner;
+INSERT INTO app.approval(title,machine_id)
+SELECT 'Generated approval',id FROM fsm.start_machine_with_latest_statechart('approval');
+SELECT 1 / (api.approval_event(id,'approve',gen_random_uuid()) = 'approved')::int
+FROM app.approval WHERE title = 'Generated approval';
+SELECT 1 / (count(*) = 1)::int FROM app.delivery;
+ROLLBACK;
+SQL
+  revert="$sandbox/database/revert/chart_approval_2_0_0.sql"
+  sql <<'SQL'
+SELECT id FROM fsm.start_machine_with_latest_statechart('approval');
+SQL
+  if report=$(sql < "$revert" 2>&1) || ! echo "$report" | grep -q 'cannot revert chart with live machines'; then
+    echo "Expected rollback to refuse a live machine. $report" >&2
+    exit 1
+  fi
+  sql <<'SQL'
+WITH removed AS (
+  DELETE FROM fsm.state_machine
+  WHERE statechart_id = (SELECT id FROM fsm.statechart WHERE name = 'approval' AND version = fsm.to_semver('2.0.0'))
+  RETURNING id
+)
+SELECT 1 / (count(*) = 1)::int FROM removed;
+SQL
+  sql < "$revert"
+)

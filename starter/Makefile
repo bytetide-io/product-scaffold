@@ -11,7 +11,7 @@ NPM := npm --prefix web
 setup:
 	$(NPM) ci
 
-check:
+check: charts-check
 	cd .scaffold/cli && test -z "$$(gofmt -l .)" && $(GO) vet ./... && $(GO) test ./...
 	cd go && test -z "$$(gofmt -l cmd)" && $(GO) vet ./... && $(GO) test -race ./...
 	$(NPM) run build
@@ -44,4 +44,39 @@ tf-check:
 	terraform -chdir=infra init -backend=false -lockfile=readonly
 	terraform -chdir=infra validate
 
+CI_DB_CHECK_TARGET := ci-approval-db-check
+CI_API_TEST_TARGET := ci-approval-api-test
 include .scaffold/ci.mk
+
+.PHONY: charts-validate charts-generate charts-preview charts-check contracts contracts-check inspect schema worker
+charts-validate charts-generate charts-preview charts-check:
+	node tools/charts.cjs $(@:charts-%=%)
+	@if [ "$@" = charts-check ]; then node --test tools/charts.test.cjs; fi
+
+PSQL = $(COMPOSE) exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d starter
+contracts contracts-check:
+	$(PSQL) < tools/contracts.sql | node tools/contracts.cjs $(if $(filter contracts,$@),generate,check)
+
+.PHONY: ci-approval-db-check ci-approval-api-test
+ci-approval-db-check: contracts-check
+	@set -eu; for chart in charts/*.sql; do $(PSQL) < "$$chart"; done
+
+ci-approval-api-test:
+	@set -eu; \
+	PGRST_JWT_SECRET=$$(node -p "require('node:crypto').randomBytes(32).toString('hex')"); \
+	export PGRST_JWT_SECRET; \
+	$(COMPOSE) up -d api; \
+	$(MAKE_COMMAND) api-test; \
+	address=$$($(COMPOSE) port api 3000); \
+	fixture=$$($(PSQL) < tools/http-fixture.sql); \
+	API_URL="http://$$address" APPROVAL_FIXTURE="$$fixture" node tools/http-test.cjs
+
+inspect:
+	$(PSQL) < tools/inspect.sql
+	@ls database/test/*.sql
+
+schema:
+	@$(COMPOSE) exec -T db pg_dump -U postgres -d starter --schema-only -n app -n api
+
+worker:
+	cd go && $(GO) run ./cmd/worker
