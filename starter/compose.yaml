@@ -30,6 +30,7 @@ services:
       PGRST_DB_SCHEMAS: api
       PGRST_DB_ANON_ROLE: app_anon
       PGRST_DB_MAX_ROWS: 1000
+      PGRST_JWT_SECRET:
     ports:
       - "127.0.0.1:${API_PORT-3300}:3000"
 volumes:

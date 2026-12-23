@@ -1,0 +1,121 @@
+// One process can drain multiple jobs. Only PostgreSQL decides retry eligibility.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type worker struct {
+	api, token, provider, providerToken string
+	client                              *http.Client
+}
+
+type delivery struct {
+	ID         string `json:"id"`
+	Lease      string `json:"lease"`
+	ApprovalID string `json:"approval_id"`
+}
+
+func (w worker) post(ctx context.Context, endpoint, token, key string, body any, result any) (int, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	res, err := w.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if result != nil {
+		if res.StatusCode/100 != 2 {
+			return res.StatusCode, fmt.Errorf("RPC status %d", res.StatusCode)
+		}
+		err = json.NewDecoder(io.LimitReader(res.Body, 8192)).Decode(result)
+	}
+	return res.StatusCode, err
+}
+
+func (w worker) once(ctx context.Context) (bool, error) {
+	var job *delivery
+	_, err := w.post(ctx, w.api+"/rpc/claim_delivery", w.token, "", struct{}{}, &job)
+	if err != nil || job == nil {
+		return false, err
+	}
+	if job.ID == "" || job.Lease == "" || job.ApprovalID == "" {
+		return false, fmt.Errorf("incomplete claim")
+	}
+	start := time.Now()
+	code, err := w.post(ctx, w.provider, w.providerToken, job.ID, map[string]string{
+		"approval_id": job.ApprovalID, "event": "approved",
+	}, nil)
+	if err != nil {
+		code = 0
+	}
+	var outcome string
+	_, err = w.post(ctx, w.api+"/rpc/finish_delivery", w.token, "", map[string]any{
+		"p_id": job.ID, "p_lease": job.Lease, "p_status": code,
+	}, &outcome)
+	slog.Info("delivery", "job", job.ID, "status", code, "outcome", outcome, "elapsed_ms", time.Since(start).Milliseconds())
+	return true, err
+}
+
+func validEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.User == nil && u.Hostname() != "" && u.RawQuery == "" && u.Fragment == "" &&
+		(u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost")))
+}
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	w := worker{
+		api:           strings.TrimRight(os.Getenv("API_URL"), "/"),
+		token:         os.Getenv("DISPATCHER_JWT"),
+		provider:      os.Getenv("PROVIDER_URL"),
+		providerToken: os.Getenv("PROVIDER_TOKEN"),
+		client: &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+	if !validEndpoint(w.api) || !validEndpoint(w.provider) || w.token == "" {
+		slog.Error("configure API_URL, DISPATCHER_JWT and PROVIDER_URL")
+		os.Exit(1)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	for ctx.Err() == nil {
+		found, err := w.once(ctx)
+		if err != nil {
+			slog.Error("delivery RPC failed")
+		}
+		if !found || err != nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+}

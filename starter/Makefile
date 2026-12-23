@@ -11,7 +11,7 @@ NPM := npm --prefix web
 setup:
 	$(NPM) ci
 
-check:
+check: charts-check
 	cd .scaffold/cli && test -z "$$(gofmt -l .)" && $(GO) vet ./... && $(GO) test ./...
 	cd go && test -z "$$(gofmt -l cmd)" && $(GO) vet ./... && $(GO) test -race ./...
 	$(NPM) run build
@@ -45,3 +45,22 @@ tf-check:
 	terraform -chdir=infra validate
 
 include .scaffold/ci.mk
+
+.PHONY: charts-validate charts-generate charts-preview charts-check contracts contracts-check inspect schema worker
+charts-validate charts-generate charts-preview charts-check:
+	node tools/charts.cjs $(@:charts-%=%)
+	@if [ "$@" = charts-check ]; then node --test tools/charts.test.cjs; fi
+
+PSQL = $(COMPOSE) exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d starter
+contracts contracts-check:
+	$(PSQL) < tools/contracts.sql | node tools/contracts.cjs $(if $(filter contracts,$@),generate,check)
+
+inspect:
+	$(PSQL) < tools/inspect.sql
+	@ls database/test/*.sql
+
+schema:
+	@$(COMPOSE) exec -T db pg_dump -U postgres -d starter --schema-only -n app -n api
+
+worker:
+	cd go && $(GO) run ./cmd/worker

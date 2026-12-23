@@ -77,7 +77,7 @@ func git(root string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-var scripts = []string{"database/deploy", "database/revert", "database/verify", "database/vendor"}
+var scripts = []string{"database/deploy", "database/revert", "database/verify", "database/vendor", "charts"}
 
 func history(base string) error {
 	if base == "" || strings.HasPrefix(base, "-") {
