@@ -56,12 +56,8 @@ async function dispatch(worker) {
 }
 
 async function test() {
-  const tenant = randomUUID()
-  const id = execFileSync('docker',['compose','--env-file','.scaffold/images.env','exec','-T','db',
-    'psql','-XqAt','-v','ON_ERROR_STOP=1','-U','postgres','-d','starter'],{
-    input:"INSERT INTO app.assignment SELECT id,'" + tenant + "','alex' FROM app.approval WHERE public_sample RETURNING approval_id;"
-  }).toString().trim()
-  const member = {role:'app_member',sub:'alex',tenant}
+  const { id, tenant, subject } = JSON.parse(process.env.APPROVAL_FIXTURE)
+  const member = {role:'app_member',sub:subject,tenant}
   const args = {p_id:id,p_event:'approve',p_request_key:randomUUID()}
   await rpc('review',{...member,tenant:randomUUID()},args,403)
   assert.equal(await rpc('review',member,args),'approved')
