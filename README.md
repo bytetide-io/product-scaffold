@@ -206,6 +206,8 @@ approvals are configured in the adopting product.
 
 From a generated project root, the built CLI supports these commands.
 
+- `scaffold inspect` shows the live approval schema, grants, workflows and delivery backlog after `make up`.
+- `scaffold diagrams` generates an offline interactive preview for each SCXML file.
 - `scaffold check` runs `make check` for Go and web checks.
 - `scaffold test` runs `make ci` including the disposable database and API tests.
 - `scaffold verify BASE` checks committed migrations and the Sqitch plan against a Git revision.
