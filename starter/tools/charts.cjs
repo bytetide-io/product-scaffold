@@ -1,7 +1,7 @@
 // Flat, deterministic SCXML only. Never discard unsupported executable content.
 const fs = require('node:fs')
 const path = require('node:path')
-const sax = require(require.resolve('sax', { paths: [path.resolve('web')] }))
+const sax = require(require.resolve('sax', { paths: [path.resolve(__dirname,'..','web')] }))
 const ns = 'http://www.w3.org/2005/07/scxml'
 function check(ok, message) {
   if (!ok) throw new Error(message)
@@ -66,7 +66,7 @@ function generate(file, mode) {
   for (const e of edges) lines.push('    s_' + e.from + ' --> s_' + e.target + ' : ' + e.event)
   for (const [id,final] of states) if (final) lines.push('    s_' + id + ' --> [*]')
   lines.push('```','')
-  if (mode === 'preview') return console.log(lines.join('\n'))
+  if (mode === 'preview') return require('./preview.cjs')(base, initial, states, edges)
   if (mode === 'validate') return
   function emit(dest, value, immutable = false) {
     const old = fs.existsSync(dest) ? fs.readFileSync(dest,'utf8') : null

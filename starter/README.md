@@ -42,7 +42,7 @@ are supported. Guards, parallel states, executable content and editor metadata f
 validation. Keep layout metadata out of the source file.
 
 1. Add a new version under charts/NAME-X.Y.Z.scxml. Keep earlier versions intact.
-2. Run `make charts-validate charts-preview` to inspect the Mermaid source.
+2. Run `make charts-validate charts-preview` and open the printed HTML file to step through events offline.
 3. Run `make charts-generate` to write diagrams, SQL assertions and new Sqitch scripts.
    Append the printed change name to database/sqitch.plan with dependencies and author.
    Keep existing machines pinned to their original chart. Test new events and permissions.
