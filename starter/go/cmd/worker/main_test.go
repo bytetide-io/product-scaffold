@@ -13,6 +13,9 @@ import (
 func TestLostAcknowledgment(t *testing.T) {
 	var claims, calls, reports atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc/claim_delivery" && r.Header.Get("X-Correlation-ID") != "stable" {
+			t.Error("missing delivery correlation")
+		}
 		switch r.URL.Path {
 		case "/rpc/claim_delivery":
 			fmt.Fprintf(w, `{"id":"stable","lease":"%d","approval_id":"a"}`, claims.Add(1))

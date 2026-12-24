@@ -24,7 +24,7 @@ async function dispatch(worker) {
   const provider = createServer(async (req,res) => {
     let body = ''
     for await (const data of req) body += data
-    deliveries.push({key:req.headers['idempotency-key'],body,auth:req.headers.authorization})
+    deliveries.push({key:req.headers['idempotency-key'],correlation:req.headers['x-correlation-id'],body,auth:req.headers.authorization})
     res.writeHead(202).end()
   })
   provider.listen(0,'127.0.0.1')
@@ -34,16 +34,25 @@ async function dispatch(worker) {
   try {
     const binary = require('node:path').resolve(tmp,'worker')
     execFileSync('go',['build','-o',binary,'./cmd/worker'],{cwd:'go'})
-    child = spawn(binary,[],{stdio:'inherit',env:{
+    child = spawn(binary,[],{stdio:['ignore','pipe','inherit'],env:{
       API_URL, DISPATCHER_JWT:jwt(worker), PROVIDER_TOKEN:'local-provider-only',
       PROVIDER_URL:'http://127.0.0.1:' + provider.address().port
     }})
+    let logs = ''
+    child.stdout.setEncoding('utf8').on('data', chunk => { logs += chunk })
     const deadline = Date.now() + 15000
-    while ((await rpc('delivery_metrics',worker,{})).sent !== 2) {
+    while ((await rpc('delivery_metrics',worker,{})).sent !== 2 || !logs.includes('\n')) {
       assert.ok(Date.now() < deadline && child.exitCode === null,'worker did not finish')
       await wait(100)
     }
     assert.equal(deliveries.length,1)
+    assert.equal(deliveries[0].correlation,deliveries[0].key)
+    const log = JSON.parse(logs.split('\n')[0])
+    assert.equal(log.delivery_id,deliveries[0].key)
+    assert.equal(log.provider_status,202)
+    assert.equal(log.outcome,'sent')
+    assert.ok(log.provider_ms >= 0 && log.ack_ms >= 0)
+    assert.doesNotMatch(logs,/local-provider-only|Bearer |"lease"|"approval_id"/)
     assert.match(deliveries[0].key,/^[0-9a-f-]{36}$/)
     assert.equal(deliveries[0].auth,'Bearer local-provider-only')
     assert.equal(JSON.parse(deliveries[0].body).event,'approved')

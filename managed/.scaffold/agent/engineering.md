@@ -43,6 +43,9 @@
 - React collects input, calls PostgREST and renders results. Get permitted
   actions and derived values from SQL. The command must recheck permission
   and current state even when the UI offered the action.
+- Derive diagnostics from existing workflow and delivery records. Keep operator
+  views private. Log stable correlation IDs and timings, never payloads,
+  credentials, request keys or lease tokens.
 - Store times as timestamptz. Where money is needed, use integer minor units
   with an explicit currency. Load secrets from the environment or Secret
   Manager and keep them out of the repository and logs.

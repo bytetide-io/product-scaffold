@@ -87,3 +87,43 @@ Inspect api.delivery_metrics() as app_dispatcher. Alert on failed jobs, expired 
 and increasing oldest_seconds. Correlate worker JSON logs by job with app.delivery_attempt.
 A null status on a closed attempt indicates lease expiry. Reconcile with provider records
 before manual recovery. The rollback refuses to discard assignments or notification history.
+
+## Diagnose a workflow
+
+From a generated project root with the updated CLI and `make up` running, use:
+
+```sh
+scaffold health --json
+scaffold failures --json
+scaffold inspect approval --json
+scaffold trace --machine 123 --shard 1 --json
+```
+
+Start with health, then use a failures row's exact machine and shard in trace.
+IDs are decimal strings to preserve bigint precision. The commands write one
+JSON document to stdout. Query errors exit nonzero. A missing machine returns
+`found: false`. Bare `scaffold inspect` retains the developer schema report.
+
+- Health counts distinct machines with an open non-final state. Delivery
+  counters describe the current database, including lifetime failed and sent
+  totals. Ready excludes pending retries whose backoff has not elapsed.
+- Inspect groups observed visits by version and state. Duration means exclude
+  open visits. A final state can remain open without representing pending work.
+- Failures returns up to 100 failed jobs ordered by creation time. Trace returns
+  the newest 100 entries per history with a truncation flag. State and event
+  timestamps can tie. The histories show committed operations only.
+- Follow delivery_id into worker JSON logs and X-Correlation-ID on provider and
+  acknowledgment requests. This ID survives retries. Provider latency and
+  acknowledgment latency are separate. A missing acknowledgment leaves the
+  provider effect uncertain. HTTP status 0 means a transport failure.
+  Gateway request IDs cover individual gateway calls. Browser requests to
+  PostgREST bypass the gateway.
+
+The JSON commands use the local Docker socket and the app_observer database
+login with read-only transactions and a five-second statement timeout. These
+are cross-tenant operator diagnostics. Never expose the observability schema
+through PostgREST or grant this role to an API identity. Workflow and event
+names must not contain customer data. Views omit payloads, assignments,
+request keys and lease tokens. Production operators should use approved
+read-only connections and the same SQL projections. Review query costs on
+large datasets before polling, since aggregates read historical data.
