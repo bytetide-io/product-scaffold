@@ -27,6 +27,8 @@ func run(args []string) error {
 		switch args[0] {
 		case "guard":
 			return guard()
+		case "verify":
+			return integrity(".")
 		case "api-test":
 			return apiTest(os.Getenv("API_URL"))
 		case "check", "test", "inspect", "diagrams":
@@ -43,7 +45,20 @@ func run(args []string) error {
 		}
 	}
 	if len(args) == 2 && args[0] == "verify" {
-		return history(args[1])
+		if err := history(args[1]); err != nil {
+			return err
+		}
+		if err := integrity("."); err != nil {
+			return err
+		}
+		notes, err := lockHistory(args[1])
+		for _, note := range notes {
+			if os.Getenv("GITHUB_ACTIONS") == "true" {
+				note = "::warning file=" + lockName + "::" + note
+			}
+			fmt.Println(note)
+		}
+		return err
 	}
 	if len(args) >= 3 && (args[0] == "new" || args[0] == "adopt" || args[0] == "update") {
 		var keep []string
@@ -64,7 +79,7 @@ func run(args []string) error {
 		}
 		return err
 	}
-	return errors.New("usage: scaffold new PROJECT TAG | {adopt|update} PROJECT TAG [--keep PATH]... | verify BASE | guard | api-test | check | test | inspect | diagrams")
+	return errors.New("usage: scaffold new PROJECT TAG | {adopt|update} PROJECT TAG [--keep PATH]... | verify [BASE] | guard | api-test | check | test | inspect | diagrams")
 }
 
 func git(root string, args ...string) ([]byte, error) {
@@ -159,6 +174,9 @@ func checkEdit(root, name string) error {
 	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
+		return err
+	}
+	if err := checkManagedEdit(root, rel); err != nil {
 		return err
 	}
 	for _, dir := range scripts {

@@ -12,6 +12,7 @@ CROSS JOIN (VALUES ('start_review', 'pending', 'reviewing'),
 WHERE name = 'approval';
 
 SELECT set_config('sample.id', (SELECT id::text FROM app.approval WHERE public_sample), true) IS NOT NULL;
+INSERT INTO app.assignment VALUES (current_setting('sample.id')::uuid, '00000000-0000-0000-0000-000000000001', 'alex');
 SELECT set_config('sample.key', gen_random_uuid()::text, true) IS NOT NULL;
 SELECT throws_ok(
   $$INSERT INTO app.approval(title, machine_id) SELECT 'duplicate', machine_id FROM app.approval LIMIT 1$$,
@@ -20,15 +21,16 @@ SELECT throws_ok(
   $$INSERT INTO app.approval(title, machine_id) VALUES ('missing', -1)$$,
   '23503', NULL, 'an approval requires a real machine');
 
-SET LOCAL ROLE app_reviewer;
-SELECT is(api.approval_event(current_setting('sample.id')::uuid, 'start_review', current_setting('sample.key')::uuid),
+SET LOCAL ROLE app_member;
+SET LOCAL request.jwt.claims = '{"sub":"alex","tenant":"00000000-0000-0000-0000-000000000001"}';
+SELECT is(api.review(current_setting('sample.id')::uuid, 'start_review', current_setting('sample.key')::uuid),
           'reviewing', 'the command returns the state reached by the chart');
 SELECT throws_ok(
-  $$SELECT api.approval_event(current_setting('sample.id')::uuid, 'approve', current_setting('sample.key')::uuid)$$,
+  $$SELECT api.review(current_setting('sample.id')::uuid, 'approve', current_setting('sample.key')::uuid)$$,
   'PT409', 'request key already used for another event', 'another event cannot reuse the key');
-SELECT is(api.approval_event(current_setting('sample.id')::uuid, 'approve', gen_random_uuid()),
+SELECT is(api.review(current_setting('sample.id')::uuid, 'approve', gen_random_uuid()),
           'approved', 'a fresh key advances the machine');
-SELECT is(api.approval_event(current_setting('sample.id')::uuid, 'start_review', current_setting('sample.key')::uuid),
+SELECT is(api.review(current_setting('sample.id')::uuid, 'start_review', current_setting('sample.key')::uuid),
           'reviewing', 'retry returns the original result after a later event');
 SET LOCAL ROLE app_anon;
 SELECT results_eq('SELECT state FROM api.approvals', ARRAY['approved'], 'retry leaves current state unchanged');

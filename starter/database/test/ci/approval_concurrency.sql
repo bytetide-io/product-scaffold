@@ -10,9 +10,14 @@ DO $$
 DECLARE
   client_name text;
 BEGIN
+  -- Commit the assignment first so every reviewer session can see it.
+  PERFORM dblink_exec('dbname=' || current_database(), format(
+    'INSERT INTO app.assignment VALUES (%L, ''00000000-0000-0000-0000-000000000001'', ''alex'')',
+    current_setting('sample.id')));
   FOREACH client_name IN ARRAY ARRAY['winner','retry','competing'] LOOP
     PERFORM dblink_connect(client_name, 'dbname=' || current_database());
-    PERFORM dblink_exec(client_name, 'SET statement_timeout = ''30s''; SET ROLE app_reviewer');
+    PERFORM dblink_exec(client_name, 'SET statement_timeout = ''30s''; SET ROLE app_member');
+    PERFORM set_config FROM dblink(client_name, 'SELECT set_config(''request.jwt.claims'', ''{"sub":"alex","tenant":"00000000-0000-0000-0000-000000000001"}'', false)') AS remote(set_config text);
     INSERT INTO sessions SELECT client_name, pid FROM dblink(client_name, 'SELECT pg_backend_pid()') AS remote(pid int);
   END LOOP;
   PERFORM dblink_exec('winner', 'BEGIN');
@@ -20,7 +25,7 @@ END;
 $$;
 
 SELECT is(result, 'approved', 'the first reviewer approves in an open transaction')
-FROM dblink('winner', format('SELECT api.approval_event(%L, ''approve'', %L)',
+FROM dblink('winner', format('SELECT api.review(%L, ''approve'', %L)',
   current_setting('sample.id'), current_setting('sample.key'))) AS remote(result text);
 
 -- Wait for both calls to block on the uncommitted winner, rather than
@@ -29,9 +34,9 @@ DO $$
 DECLARE
   deadline timestamptz := clock_timestamp() + interval '10 seconds';
 BEGIN
-  PERFORM dblink_send_query('retry', format('SELECT api.approval_event(%L, ''approve'', %L)',
+  PERFORM dblink_send_query('retry', format('SELECT api.review(%L, ''approve'', %L)',
     current_setting('sample.id'), current_setting('sample.key')));
-  PERFORM dblink_send_query('competing', format('SELECT api.approval_event(%L, ''approve'', gen_random_uuid())',
+  PERFORM dblink_send_query('competing', format('SELECT api.review(%L, ''approve'', gen_random_uuid())',
     current_setting('sample.id')));
   WHILE EXISTS (SELECT FROM sessions WHERE client <> 'winner' AND cardinality(pg_blocking_pids(pid)) = 0) LOOP
     IF clock_timestamp() >= deadline THEN

@@ -146,3 +146,74 @@ func TestGuards(t *testing.T) {
 		t.Fatal("allowed plan rewrite")
 	}
 }
+
+func TestLock(t *testing.T) {
+	const rules = ".scaffold/db/guardrails.sql"
+	src := repo(t)
+	put(t, src+"/managed/"+rules, "strict")
+	put(t, src+"/managed/.scaffold/ci.mk", "ci")
+	put(t, src+"/starter/README.md", "readme")
+	put(t, src+"/starter/database/sqitch.plan", "one\n")
+	commit(t, src, "v1.0.0")
+	put(t, src+"/managed/"+rules, "stricter")
+	commit(t, src, "v1.1.0")
+	t.Setenv("SCAFFOLD_SOURCE", src)
+	t.Setenv("GITHUB_ACTIONS", "")
+	p := t.TempDir()
+	require(t, run([]string{"new", p, "v1.0.0"}))
+	commit(t, p, "base")
+	t.Chdir(p)
+	require(t, run([]string{"verify"}))
+	require(t, run([]string{"verify", "base"}))
+	for _, name := range []string{rules, ".scaffold/new.go", lockName} {
+		if checkEdit(p, name) == nil {
+			t.Errorf("allowed edit to %s", name)
+		}
+	}
+	require(t, checkEdit(p, "README.md"))
+
+	refused := func(want string) {
+		t.Helper()
+		if err := run([]string{"verify", "base"}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %q, got %v", want, err)
+		}
+	}
+	lock := read(t, lockName)
+	put(t, ".scaffold/extra.go", "package main")
+	refused("extra.go")
+	require(t, os.Remove(".scaffold/extra.go"))
+	put(t, rules, "weak")
+	refused(rules)
+	// Updating the fingerprint to match the weakened file does not help.
+	weak, strict := (&file{data: []byte("weak")}).state(), (&file{data: []byte("strict")}).state()
+	put(t, lockName, strings.Replace(lock, strict.Hash, weak.Hash, 1))
+	commit(t, p, "forged")
+	require(t, integrity("."))
+	refused("without a new release")
+	put(t, rules, "strict")
+	put(t, lockName, lock)
+	require(t, os.Remove(".scaffold/ci.mk"))
+	refused("ci.mk")
+	put(t, ".scaffold/ci.mk", "ci")
+	commit(t, p, "restored")
+	require(t, run([]string{"verify", "base"}))
+
+	require(t, run([]string{"update", p, "v1.1.0"}))
+	commit(t, p, "upgraded")
+	require(t, run([]string{"verify", "base"}))
+	notes, err := lockHistory("base")
+	require(t, err)
+	if len(notes) != 1 || !strings.Contains(notes[0], "v1.1.0") {
+		t.Fatalf("expected an upgrade note, got %v", notes)
+	}
+	require(t, run([]string{"update", p, "v1.1.0", "--keep", rules}))
+	put(t, rules, "ours")
+	require(t, checkEdit(p, rules))
+	commit(t, p, "owned")
+	require(t, run([]string{"verify", "upgraded"}))
+	notes, err = lockHistory("upgraded")
+	require(t, err)
+	if len(notes) != 1 || !strings.Contains(notes[0], rules) {
+		t.Fatalf("expected an ownership note, got %v", notes)
+	}
+}

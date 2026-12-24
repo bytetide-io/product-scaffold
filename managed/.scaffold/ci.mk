@@ -1,7 +1,12 @@
 # Both entry points own their disposable stack. Use the same explicit project
 # for every Compose call, even when a caller sets a project on Make's command line.
-.PHONY: ci db-roundtrip
-ci: check
+.PHONY: ci db-roundtrip scaffold-check
+ci: scaffold-check check
+
+# The shared checks only mean something if they match the installed release.
+scaffold-check:
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	go -C .scaffold/cli build -o "$$tmp/scaffold" . && "$$tmp/scaffold" verify
 
 ci db-roundtrip:
 	@set -eu; \
