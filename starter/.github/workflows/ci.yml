@@ -29,7 +29,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          go -C .scaffold/cli build -o "$RUNNER_TEMP/scaffold" .
+          # Use the checker from the base commit, so a PR cannot loosen its own check.
+          mkdir "$RUNNER_TEMP/base"
+          git archive "$BASE" .scaffold/cli | tar -x -C "$RUNNER_TEMP/base"
+          go -C "$RUNNER_TEMP/base/.scaffold/cli" build -o "$RUNNER_TEMP/scaffold" .
           "$RUNNER_TEMP/scaffold" verify "$BASE"
       - run: make setup
       - run: make ci tf-check

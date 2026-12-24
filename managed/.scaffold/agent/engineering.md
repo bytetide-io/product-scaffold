@@ -18,8 +18,18 @@
   enabled and forced RLS on every application table. Grant callers only the
   reads needed by views and EXECUTE on their commands. Never grant them
   direct writes to tables or views, including individual columns.
-- Use statecharts for multi-step lifecycles. Test accepted and refused events
-  and access as each applicable role. Keep network side effects out of SQL
+- Run each SECURITY DEFINER command in `api` as a command role that owns no
+  tables, such as app_member_command. Give that role the caller's row-level
+  security policies and only the grants it needs. When a command must write
+  protected data, call a private function that checks the caller's access
+  itself. Test that a wrong user, a wrong tenant and missing claims are refused.
+- Run `make access` after changing roles, grants, policies or functions, and
+  explain each changed line of `database/access.txt` in the PR.
+- Use a statechart when a business rule decides which step comes next, or when
+  people send the events. Test accepted and refused events and access as each
+  applicable role. A status column is enough for internal mechanics such as
+  the delivery queue's leases and retries, if a CHECK lists its values, only
+  its own commands can write it and tests cover the refused changes. Keep network side effects out of SQL
   transactions. Store outbox entries in the transaction and dispatch after
   commit. Use request keys for retryable events and money movement.
 - Add each database change as a deploy, revert, and verify script. Keep merged
@@ -44,6 +54,9 @@
   Terraform plans for deletion, replacement, or IAM changes before any apply.
 
 ## Improve the scaffold upstream
+
+Files under `.scaffold/` must match the release in `scaffold.lock`. Never edit
+either by hand to make a check pass. CI compares them.
 
 If an improvement applies to another product using this stack, open a PR
 against Product Scaffold first. This includes fixes to shared tooling,

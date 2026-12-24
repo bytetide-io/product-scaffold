@@ -1,4 +1,6 @@
 BEGIN;
+-- The queue counters below call this command as app_owner.
+GRANT EXECUTE ON FUNCTION api.delivery_metrics() TO app_owner;
 CREATE SCHEMA observability AUTHORIZATION app_owner;
 SET LOCAL ROLE app_owner;
 SET LOCAL search_path = pg_catalog, pg_temp;

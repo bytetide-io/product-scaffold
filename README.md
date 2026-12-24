@@ -28,8 +28,9 @@ established rules as features, teams and AI models change.
    implement it there. PostgREST exposes views and commands. React collects
    input and presents results. Reserve Go for work that must happen outside
    the database.
-2. **Explicit statecharts.** For multi-step workflows, define which events
-   each state accepts and where they lead.
+2. **Explicit statecharts.** When business rules or people decide the next
+   step, define which events each state accepts and where they lead. Internal
+   mechanics such as delivery retries can use a constrained status column.
 3. **Context efficiency.** Keep a domain's rules easy to find from its
    commands and tests. Link to the schema or statechart instead of copying
    it into a second specification that can drift.
@@ -64,7 +65,7 @@ Suppose the database commits the approval but the client loses the response.
 The reviewer can retry with the same key and get the result without applying
 the event twice. A fresh attempt to approve the same item is refused.
 The [database tests](starter/database/test/approval.sql) exercise both cases.
-The [command](starter/database/deploy/approval_result.sql) saves the resulting
+The [command](starter/database/deploy/authorization.sql) saves the resulting
 state in a receipt. A [multi-step test](starter/database/test/approval_result.sql)
 proves that a retry still returns the original result after another transition.
 The [chart constraints](starter/database/deploy/approval_chart.sql) require the
@@ -87,11 +88,23 @@ agent misses an instruction.
   existing migrations and Sqitch plan entries stay intact.
 - [Shared pgTAP checks](managed/.scaffold/db/guardrails.sql) inspect the
   database for missing row-level security, tables exposed through the API
-  schema, and functions that anyone can execute. They also check whether API
+  schema, and functions that anyone can execute. Privileged API commands must
+  run as roles that own no tables, so row-level security still limits a command
+  that forgot its own check. They also check whether API
   roles can access private schemas or write directly to tables or views.
   New product schemas are discovered automatically. The RLS and function checks
   exclude PostgreSQL internals, extension members, Sqitch and the statechart
   engine. Keep product objects in their own schemas.
+- [database/access.txt](starter/database/access.txt) records every role, grant,
+  policy and callable function. CI fails when the database differs, so a new
+  way to reach data always appears as a line in the PR. Row-level security
+  and this record cover different mistakes. A person still has to judge
+  whether a recorded permission is right.
+- CI compares the shared files with `scaffold.lock`, using the checker from the
+  base branch. It refuses edited files and a lock rewritten to match them.
+  Upgrades and `--keep` overrides produce a warning to confirm. A PR can still
+  edit its own workflow file, so protect the main branch and require a code
+  owner's review for `.github/`, `scaffold.lock` and `database/access.txt`.
 - `make ci` deploys, reverts and redeploys migrations in a disposable
   environment, then exercises the database and HTTP API. Product teams add
   tests for the business rules only they can define.
@@ -138,8 +151,8 @@ make web-dev
 ```
 
 Vite prints the browser URL. The approvals page reads an anonymous sample
-through PostgREST. Reviewers are exercised in pgTAP, with no reviewer
-credentials exposed in the example. Both `make ci` and `make db-roundtrip`
+through PostgREST. Run `make dev-session` in another terminal and open its link
+to sign in as a sample reviewer with an approval to decide. Both `make ci` and `make db-roundtrip`
 create their own disposable Compose project, even when you pass a project
 name to Make. `make down` stops your development stack.
 For the Go HTTP service, run `make go-dev` in another terminal.
@@ -210,7 +223,8 @@ From a generated project root, the built CLI supports these commands.
 - `scaffold diagrams` generates an offline interactive preview for each SCXML file.
 - `scaffold check` runs `make check` for Go and web checks.
 - `scaffold test` runs `make ci` including the disposable database and API tests.
-- `scaffold verify BASE` checks committed migrations and the Sqitch plan against a Git revision.
+- `scaffold verify` compares the shared files with `scaffold.lock`.
+- `scaffold verify BASE` also checks committed migrations, the Sqitch plan and the lock against a Git revision.
 - `scaffold guard` reads a Claude hook event from stdin and exits 2 for blocked edits.
 - `scaffold api-test` checks the public fixture and private table using `API_URL`.
 
@@ -263,13 +277,32 @@ queues future approvals only. Keep internal app_reviewer out of JWT roles.
 Review provider deduplication, tenant assignments, operating thresholds and the
 [deployment checklist](starter/infra/README.md) before enabling the worker.
 
+### Upgrade to restricted command roles
+
+The shared guardrails now reject SECURITY DEFINER functions in `api` that run
+as a table owner, a superuser or a role with access to the statechart engine.
+Existing products will fail this check until they move their commands, so plan
+it as part of the upgrade PR.
+
+1. Provision app_member_command and app_dispatcher_command as NOLOGIN roles.
+   Never grant them to api_authenticator. For existing local volumes, run
+   the two new statements from the starter's init script.
+2. If you retain the approval example, append `approval_state` and `authorization`
+   after `delivery`, with their scripts and tests. This removes
+   `api.approval_event`, which had no assignment check. Call `api.review`.
+   Otherwise follow the same pattern for your own commands.
+   `approval_state` locks approvals while it fills the new column.
+3. Port the Makefile targets, `.github/workflows/ci.yml`, tools and web files. Run
+   `make access` and review the first `database/access.txt` line by line.
+4. Restore any edited shared files, or record them with `--keep`.
+
 ### Workflow diagnostics upgrade
 
 [Read-only JSON commands](starter/README.md#diagnose-a-workflow) use the
 existing engine state, events and outbox. No telemetry service is required.
 Rebuild the CLI after updating. Products using the reference workflow should
 copy the diagnostics SQL under starter/tools, append the observability Sqitch
-change after delivery, and take its deploy, revert, verify and pgTAP scripts.
+change after authorization, and take its deploy, revert, verify and pgTAP scripts.
 Provision app_observer before deployment. For existing local Docker volumes
 apply only the new app_observer statements from the starter init script.
 For production use a restricted NOLOGIN group with separately managed

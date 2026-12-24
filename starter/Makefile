@@ -16,8 +16,14 @@ check: charts-check
 	cd go && test -z "$$(gofmt -l cmd)" && $(GO) vet ./... && $(GO) test -race ./...
 	$(NPM) run build
 
-up: db-deploy
-	$(COMPOSE) up -d api
+# Local sign in only. Production tokens come from your identity provider.
+JWT_FILE := .local/jwt-secret
+$(JWT_FILE):
+	@mkdir -p $(@D)
+	@umask 077 && node -p "require('node:crypto').randomBytes(32).toString('hex')" > $@
+
+up: db-deploy $(JWT_FILE)
+	@PGRST_JWT_SECRET="$${PGRST_JWT_SECRET:-$$(cat $(JWT_FILE))}" $(COMPOSE) up -d api
 
 down:
 	$(COMPOSE) down
@@ -54,11 +60,27 @@ charts-validate charts-generate charts-preview charts-check:
 	@if [ "$@" = charts-check ]; then node --test tools/charts.test.cjs; fi
 
 PSQL = $(COMPOSE) exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d starter
+.PHONY: access access-check dev-session
+access:
+	@mkdir -p .local
+	@$(PSQL) < .scaffold/db/access.sql > .local/access.txt
+	@mv .local/access.txt database/access.txt
+
+access-check:
+	@tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
+	$(PSQL) < .scaffold/db/access.sql > "$$tmp" && test -s "$$tmp" && \
+	diff -u database/access.txt "$$tmp" || \
+	{ echo 'API access differs from database/access.txt. Run make access and have the change reviewed.' >&2; exit 1; }
+
+dev-session: $(JWT_FILE)
+	@PGRST_JWT_SECRET="$${PGRST_JWT_SECRET:-$$(cat $(JWT_FILE))}" \
+	SESSION="$$($(PSQL) < tools/dev-session.sql)" node tools/dev-session.cjs
+
 contracts contracts-check:
 	$(PSQL) < tools/contracts.sql | node tools/contracts.cjs $(if $(filter contracts,$@),generate,check)
 
 .PHONY: ci-approval-db-check ci-approval-api-test
-ci-approval-db-check: contracts-check
+ci-approval-db-check: contracts-check access-check
 	@set -eu; for chart in charts/*.sql; do $(PSQL) < "$$chart"; done
 
 ci-approval-api-test:

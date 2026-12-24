@@ -68,9 +68,18 @@ async function test() {
   const { id, tenant, subject } = JSON.parse(process.env.APPROVAL_FIXTURE)
   const member = {role:'app_member',sub:subject,tenant}
   const args = {p_id:id,p_event:'approve',p_request_key:randomUUID()}
+  const list = async claims => {
+    const response = await fetch(API_URL + '/my_approvals?select=id,state,events',
+      {headers:{Authorization:'Bearer ' + jwt(claims)},signal:AbortSignal.timeout(5000)})
+    assert.equal(response.status,200)
+    return response.json()
+  }
+  assert.deepEqual(await list({...member,tenant:randomUUID()}),[])
+  assert.deepEqual(await list(member),[{id,state:'pending',events:['approve']}])
   await rpc('review',{...member,tenant:randomUUID()},args,403)
   assert.equal(await rpc('review',member,args),'approved')
   assert.equal(await rpc('review',member,args),'approved')
+  assert.deepEqual(await list(member),[{id,state:'approved',events:[]}])
   const worker = {role:'app_dispatcher'}
   // The concurrency test already approved the other fixture.
   const before = await rpc('delivery_metrics',worker,{})

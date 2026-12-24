@@ -6,4 +6,6 @@ approval [core] 2026-12-22T00:01:00Z Scaffold <scaffold@example.invalid> # Sampl
 approval_result [approval] 2026-12-22T00:02:00Z Scaffold <scaffold@example.invalid> # Bind each approval to one machine and replay its recorded result
 approval_chart [approval_result] 2026-12-22T00:03:00Z Scaffold <scaffold@example.invalid> # Require an approval statechart for every approval machine
 delivery [approval_chart] 2026-12-23T03:00:00Z Scaffold <scaffold@example.invalid> # Scoped review and durable approval notifications
-observability [delivery] 2026-12-24T05:00:00Z Scaffold <scaffold@example.invalid> # Read-only workflow diagnostics
+approval_state [delivery] 2026-12-25T00:00:00Z Scaffold <scaffold@example.invalid> # Keep the current state on the approval for indexed reads
+authorization [approval_state] 2026-12-25T00:01:00Z Scaffold <scaffold@example.invalid> # Run API commands as restricted roles and check assignments
+observability [authorization] 2026-12-25T00:02:00Z Scaffold <scaffold@example.invalid> # Read-only workflow diagnostics

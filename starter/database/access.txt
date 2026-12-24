@@ -1,0 +1,84 @@
+function api.claim_delivery(): runs as app_dispatcher_command, callable by app_dispatcher
+function api.delivery_metrics(): runs as app_dispatcher_command, callable by app_dispatcher, app_owner
+function api.finish_delivery(p_id uuid, p_lease uuid, p_status integer): runs as app_dispatcher_command, callable by app_dispatcher
+function api.review(p_id uuid, p_event text, p_request_key uuid): runs as app_member_command, callable by app_member
+function app.approval_machine_state(p_shard bigint, p_machine bigint): runs as caller, callable by owner only
+function app.available_events(p_chart bigint, p_state text): runs as app_owner, callable by app_member
+function app.enqueue_approval(): runs as caller, callable by owner only
+function app.is_assignee(p_tenant uuid, p_reviewer text): runs as caller, callable by app_member, app_member_command
+function app.set_approval_chart(): runs as caller, callable by owner only
+function app.sync_approval_state(): runs as caller, callable by owner only
+function app.transition_approval(p_id uuid, p_event text, p_request_key uuid): runs as app_owner, callable by app_member_command
+function observability.queue_counters(): runs as app_owner, callable by app_observer
+member api_authenticator can become app_anon
+member api_authenticator can become app_dispatcher
+member api_authenticator can become app_member
+policy app.approval approval_assigned: allow SELECT to app_member, app_member_command using (id IN ( SELECT assignment.approval_id FROM app.assignment))
+policy app.approval approval_owner: allow ALL to app_owner using true
+policy app.approval approval_sample: allow SELECT to app_anon using public_sample
+policy app.approval_receipt receipt_owner: allow ALL to app_owner using true
+policy app.assignment assignment_owner: allow ALL to app_owner using true
+policy app.assignment assignment_self: allow SELECT to app_member, app_member_command using app.is_assignee(tenant_id, reviewer)
+policy app.delivery delivery_command: allow ALL to app_dispatcher_command using true
+policy app.delivery delivery_owner: allow ALL to app_owner using true
+policy app.delivery_attempt attempt_command: allow ALL to app_dispatcher_command using true
+policy app.delivery_attempt attempt_owner: allow ALL to app_owner using true
+relation api.approvals: SELECT to app_anon
+relation api.approvals: owner app_owner, runs as caller
+relation api.my_approvals: SELECT to app_member
+relation api.my_approvals: owner app_owner, runs as caller
+relation app.approval: SELECT (id, state, statechart_id, title) to app_member
+relation app.approval: SELECT (id, state, statechart_id, title) to app_member_command
+relation app.approval: SELECT (id, state, title) to app_anon
+relation app.approval: owner app_owner, RLS forced
+relation app.approval_receipt: owner app_owner, RLS forced
+relation app.assignment: SELECT to app_member
+relation app.assignment: SELECT to app_member_command
+relation app.assignment: owner app_owner, RLS forced
+relation app.delivery: SELECT, UPDATE to app_dispatcher_command
+relation app.delivery: owner app_owner, RLS forced
+relation app.delivery_attempt: INSERT, SELECT, UPDATE to app_dispatcher_command
+relation app.delivery_attempt: owner app_owner, RLS forced
+relation fsm.state: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
+relation fsm.state: owner postgres, no RLS
+relation fsm.state_machine: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
+relation fsm.state_machine: owner postgres, no RLS
+relation fsm.state_machine_event: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
+relation fsm.state_machine_event: owner postgres, no RLS
+relation fsm.state_machine_state: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
+relation fsm.state_machine_state: owner postgres, no RLS
+relation fsm.statechart: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
+relation fsm.statechart: owner postgres, no RLS
+relation fsm.transition: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
+relation fsm.transition: owner postgres, no RLS
+relation observability.active_machines: SELECT to app_observer
+relation observability.active_machines: owner app_owner, runs as owner
+relation observability.deliveries: SELECT to app_observer
+relation observability.deliveries: owner app_owner, runs as owner
+relation observability.delivery_attempts: SELECT to app_observer
+relation observability.delivery_attempts: owner app_owner, runs as owner
+relation observability.delivery_health: SELECT to app_observer
+relation observability.delivery_health: owner app_owner, runs as owner
+relation observability.failed_deliveries: SELECT to app_observer
+relation observability.failed_deliveries: owner app_owner, runs as owner
+relation observability.machine_events: SELECT to app_observer
+relation observability.machine_events: owner app_owner, runs as owner
+relation observability.state_durations: SELECT to app_observer
+relation observability.state_durations: owner app_owner, runs as owner
+role api_authenticator login
+role app_anon
+role app_dispatcher
+role app_dispatcher_command
+role app_member
+role app_member_command
+role app_observer login
+role app_owner
+role app_reviewer
+schema api: USAGE to app_anon
+schema api: USAGE to app_dispatcher
+schema api: USAGE to app_member
+schema app: USAGE to app_dispatcher_command
+schema app: USAGE to app_member_command
+schema fsm: USAGE to app_owner
+schema observability: USAGE to app_observer
+schema public: USAGE to PUBLIC

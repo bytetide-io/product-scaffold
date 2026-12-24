@@ -12,8 +12,11 @@ make web-dev
 ```
 
 Open the URL printed by Vite to see the public approval fixture served by
-PostgREST. This example uses anonymous read access on loopback and does not
-issue reviewer credentials. `make db-test` tests approved and refused events,
+PostgREST. To review one, run `make dev-session` and open the link it prints. It
+creates an approval, assigns it to a sample reviewer and signs a one-hour token
+with a secret kept in `.local/`. The page lists assigned approvals and offers
+only the events PostgreSQL allows. For production, replace `takeTokenFromUrl` in
+`web/src/session.ts` with your identity provider and remove the local tool. `make db-test` tests approved and refused events,
 idempotency, and anonymous permissions as actual database roles. Replace the
 sample with a forward migration once it has been deployed to a shared system.
 
@@ -51,8 +54,16 @@ validation. Keep layout metadata out of the source file.
 
 After `make up`, use `make inspect` for commands, grants, transitions, jobs and tests.
 Use `make schema > /tmp/current.sql` to inspect the effective app and API schemas.
-Run `make contracts` after deploying changes to api.approvals. Review its generated
-TypeScript selection and parser, including the sample's non-null assumptions.
+Run `make contracts` after deploying changes to a view in `api`. Review its generated
+TypeScript selection and parser, including its non-null assumptions.
+
+## Change who can access data
+
+API commands run as `app_member_command` or `app_dispatcher_command`. These roles own
+no tables, so row-level security applies inside the commands too. Every approval
+event goes through `app.transition_approval`, which checks the assignment. Run
+`make access` after changing roles, grants, policies or functions, then review
+the difference in `database/access.txt`. CI fails if you skip it.
 
 ## Deliver an approval notification
 
@@ -60,8 +71,8 @@ PostgREST accepts signed JWTs when PGRST_JWT_SECRET is set before starting the A
 Use a dedicated issuer for this API. Only trusted issuers may choose role, sub and tenant.
 An app_member calls POST /rpc/review with p_id, p_event and p_request_key.
 An administrator must first assign that approval in app.assignment to the matching
-tenant UUID and subject. Public samples remain public. app_reviewer is an internal SQL
-test role and must never be granted to the authenticator.
+tenant UUID and subject. Public samples remain public. app_reviewer has
+no remaining access. Never grant it or a command role to the authenticator.
 
 Set API_URL, DISPATCHER_JWT (role app_dispatcher) and PROVIDER_URL, then run
 `make worker`. PROVIDER_TOKEN is optional. Use HTTPS outside loopback. The provider

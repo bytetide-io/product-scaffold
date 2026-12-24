@@ -9,3 +9,4 @@ dist/
 !*.tfvars.example
 .DS_Store
 /.chart-preview/
+/.local/

@@ -20,7 +20,7 @@ for target in db-roundtrip ci; do
 done
 
 # The included guardrails file rolls back its transaction. Deliberately break
-# four rules in schemas the scaffold has never seen, then check their TAP output.
+# five rules in schemas the scaffold has never seen, then check their TAP output.
 report=$(sql <<'SQL'
 CREATE SCHEMA billing;
 CREATE TABLE billing.invoice (amount integer);
@@ -28,16 +28,38 @@ CREATE FUNCTION billing.unsafe_read() RETURNS int LANGUAGE sql AS 'SELECT 1';
 CREATE SCHEMA inventory;
 GRANT USAGE ON SCHEMA inventory TO app_anon;
 GRANT UPDATE (amount) ON billing.invoice TO app_reviewer;
+CREATE FUNCTION api.unrestricted() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS 'SELECT title FROM app.approval';
+ALTER FUNCTION api.unrestricted() OWNER TO app_owner;
 \i /guardrails.sql
 SQL
 )
-for failure in 'application tables' 'application functions' 'API callers cannot' 'API callers write'; do
+for failure in 'application tables' 'application functions' 'API callers cannot' 'API callers write' 'privileged API'; do
   if ! echo "$report" | grep -q "^not ok .* - $failure"; then
     echo "$report" >&2
     echo "Missing guardrail failure for $failure" >&2
     exit 1
   fi
 done
+
+# The same changes must show up as a reviewable permission difference.
+if report=$(make access-check COMPOSE_PROJECT_NAME="$project" 2>&1) ||
+  ! echo "$report" | grep -q '^+function api.unrestricted(): runs as app_owner'; then
+  echo "Expected the access record to report the new function. $report" >&2
+  exit 1
+fi
+sql -c 'DROP FUNCTION api.unrestricted()'
+
+# Weakened shared checks must fail before any of them run.
+cp .scaffold/db/guardrails.sql "${TMPDIR:-/tmp}/$project.sql"
+echo 'SELECT 1;' > .scaffold/db/guardrails.sql
+if report=$(make scaffold-check 2>&1) || ! echo "$report" | grep -q 'differ from scaffold.lock'; then
+  echo "Expected the lock check to reject edited guardrails. $report" >&2
+  exit 1
+fi
+cat "${TMPDIR:-/tmp}/$project.sql" > .scaffold/db/guardrails.sql
+rm "${TMPDIR:-/tmp}/$project.sql"
+make scaffold-check
 
 # Exercise the generator's non-legacy path against the actual vendored engine.
 # Keep temporary chart files outside the project's tracked chart directory.
@@ -59,7 +81,10 @@ BEGIN;
 SET LOCAL ROLE app_owner;
 INSERT INTO app.approval(title,machine_id)
 SELECT 'Generated approval',id FROM fsm.start_machine_with_latest_statechart('approval');
-SELECT 1 / (api.approval_event(id,'approve',gen_random_uuid()) = 'approved')::int
+INSERT INTO app.assignment
+SELECT id,'00000000-0000-0000-0000-000000000001','alex' FROM app.approval WHERE title = 'Generated approval';
+SET LOCAL request.jwt.claims = '{"sub":"alex","tenant":"00000000-0000-0000-0000-000000000001"}';
+SELECT 1 / (app.transition_approval(id,'approve',gen_random_uuid()) = 'approved')::int
 FROM app.approval WHERE title = 'Generated approval';
 SELECT 1 / (count(*) = 1)::int FROM app.delivery;
 ROLLBACK;
@@ -86,7 +111,10 @@ SQL
 # Check the actual CLI with a failed job in this disposable project.
 machine=$(sql -c 'SELECT machine_id FROM app.approval WHERE public_sample')
 sql <<'SQL'
-SELECT api.approval_event(id,'approve',gen_random_uuid()) FROM app.approval WHERE public_sample;
+INSERT INTO app.assignment
+SELECT id,'00000000-0000-0000-0000-000000000001','alex' FROM app.approval WHERE public_sample;
+SET request.jwt.claims = '{"sub":"alex","tenant":"00000000-0000-0000-0000-000000000001"}';
+SELECT api.review(id,'approve',gen_random_uuid()) FROM app.approval WHERE public_sample;
 WITH job AS (SELECT api.claim_delivery() AS value)
 SELECT api.finish_delivery((value->>'id')::uuid,(value->>'lease')::uuid,400) FROM job;
 SQL

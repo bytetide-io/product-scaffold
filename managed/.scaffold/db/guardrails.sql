@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(6);
+SELECT plan(7);
 
 -- Discover product schemas at test time. Sqitch owns its registry and the
 -- statechart engine has its own table policies. Still check API access to both.
@@ -72,5 +72,28 @@ SELECT is_empty($$
   WHERE has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE')
      OR has_table_privilege(r.oid, c.oid, 'DELETE, TRUNCATE, TRIGGER')
 $$, 'API callers write only through commands. Revoke table, column and view write grants');
+
+-- A SECURITY DEFINER command has the powers of its owner. Table owners usually
+-- have a policy for every row, so a command without a check would expose them all.
+SELECT is_empty($$
+  SELECT p.oid::regprocedure, o.rolname
+  FROM pg_proc p JOIN pg_temp.product_schemas n ON n.oid = p.pronamespace
+  JOIN pg_roles o ON o.oid = p.proowner
+  WHERE p.prosecdef AND n.nspname NOT IN ('fsm','sqitch') AND NOT EXISTS (
+    SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+      AND d.objid = p.oid AND d.deptype = 'e'
+  ) AND (
+    o.rolsuper OR o.rolbypassrls
+    OR n.nspname = 'api' AND (
+      EXISTS (
+        SELECT FROM pg_class c JOIN pg_temp.product_schemas s ON s.oid = c.relnamespace
+        WHERE c.relkind IN ('r','p') AND pg_has_role(o.oid, c.relowner, 'MEMBER')
+      ) OR EXISTS (
+        SELECT FROM pg_temp.product_schemas s
+        WHERE s.nspname = 'fsm' AND has_schema_privilege(o.oid, s.oid, 'USAGE')
+      )
+    )
+  )
+$$, 'privileged API commands run as roles limited by row-level security');
 SELECT * FROM finish();
 ROLLBACK;
