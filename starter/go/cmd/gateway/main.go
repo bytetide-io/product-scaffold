@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,10 +19,33 @@ func handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, "ok\n")
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		id := rand.Text()
+		w.Header().Set("X-Request-ID", id)
+		response := &accessResponse{ResponseWriter: w, status: http.StatusOK}
+		mux.ServeHTTP(response, r)
+		slog.Info("request", "request_id", id, "route", r.Pattern,
+			"status", response.status, "elapsed_ms", time.Since(start).Milliseconds())
+	})
+}
+
+type accessResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *accessResponse) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *accessResponse) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -38,10 +62,11 @@ func main() {
 		timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(timeout); err != nil {
-			log.Print(err)
+			slog.Error("shutdown failed", "error", err)
 		}
 	}()
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+		slog.Error("listen failed", "error", err)
+		os.Exit(1)
 	}
 }

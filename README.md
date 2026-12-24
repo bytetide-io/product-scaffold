@@ -262,3 +262,17 @@ Append the delivery change and its scripts after approval_chart. The new trigger
 queues future approvals only. Keep internal app_reviewer out of JWT roles.
 Review provider deduplication, tenant assignments, operating thresholds and the
 [deployment checklist](starter/infra/README.md) before enabling the worker.
+
+### Workflow diagnostics upgrade
+
+[Read-only JSON commands](starter/README.md#diagnose-a-workflow) use the
+existing engine state, events and outbox. No telemetry service is required.
+Rebuild the CLI after updating. Products using the reference workflow should
+copy the diagnostics SQL under starter/tools, append the observability Sqitch
+change after delivery, and take its deploy, revert, verify and pgTAP scripts.
+Provision app_observer before deployment. For existing local Docker volumes
+apply only the new app_observer statements from the starter init script.
+For production use a restricted NOLOGIN group with separately managed
+operator access. Keep it separate from the API authenticator. Review log
+consumers when upgrading the Go binaries, as worker job and status fields
+are now delivery_id and provider_status, with provider_ms and ack_ms.

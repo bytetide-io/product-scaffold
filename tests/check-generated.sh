@@ -82,3 +82,41 @@ SELECT 1 / (count(*) = 1)::int FROM removed;
 SQL
   sql < "$revert"
 )
+
+# Check the actual CLI with a failed job in this disposable project.
+machine=$(sql -c 'SELECT machine_id FROM app.approval WHERE public_sample')
+sql <<'SQL'
+SELECT api.approval_event(id,'approve',gen_random_uuid()) FROM app.approval WHERE public_sample;
+WITH job AS (SELECT api.claim_delivery() AS value)
+SELECT api.finish_delivery((value->>'id')::uuid,(value->>'lease')::uuid,400) FROM job;
+SQL
+(
+  export COMPOSE_PROJECT_NAME="$project"
+  bin=$(mktemp -d)
+  trap 'rm -rf "$bin"' EXIT
+  go -C .scaffold/cli build -o "$bin/test-scaffold" .
+  TEST_CLI="$bin/test-scaffold" TEST_MACHINE="$machine" node <<'JS'
+const {execFileSync} = require('node:child_process')
+const assert = require('node:assert/strict')
+function read(...args) {
+  const raw = execFileSync(process.env.TEST_CLI,[...args,'--json'],{encoding:'utf8'})
+  assert.doesNotMatch(raw,/"(token|lease|request_key|data|reviewer|approval_id)":/)
+  return JSON.parse(raw)
+}
+const health = read('health')
+assert.equal(health.delivery.failed,1)
+assert.equal(health.active_machines,1)
+const failed = read('failures').failures
+assert.equal(failed.length,1)
+const job = failed[0]
+assert.equal(job.machine,process.env.TEST_MACHINE)
+const trace = read('trace','--machine',job.machine,'--shard',job.shard)
+assert.equal(trace.deliveries[0].delivery_id,job.delivery_id)
+assert.equal(trace.deliveries[0].history[0].http_status,400)
+assert.ok(trace.events.some(event=>event.name==='approve'))
+assert.ok(trace.states.some(state=>state.state_id==='approved'))
+assert.equal(read('trace','--machine',job.machine,'--shard','999').found,false)
+assert.ok(read('inspect','approval').states.some(state=>state.state_id==='pending'))
+console.log('Read-only workflow diagnostics passed')
+JS
+)

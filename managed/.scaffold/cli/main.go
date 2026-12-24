@@ -23,6 +23,16 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "health", "failures", "trace":
+			return diagnose(args)
+		case "inspect":
+			if len(args) > 1 {
+				return diagnose(args)
+			}
+		}
+	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "guard":
@@ -64,7 +74,7 @@ func run(args []string) error {
 		}
 		return err
 	}
-	return errors.New("usage: scaffold new PROJECT TAG | {adopt|update} PROJECT TAG [--keep PATH]... | verify BASE | guard | api-test | check | test | inspect | diagrams")
+	return errors.New("usage: scaffold new PROJECT TAG | {adopt|update} PROJECT TAG [--keep PATH]... | verify BASE | guard | api-test | check | test | inspect [WORKFLOW --json] | health | failures | trace --machine ID --shard ID | diagrams")
 }
 
 func git(root string, args ...string) ([]byte, error) {

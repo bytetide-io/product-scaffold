@@ -28,7 +28,7 @@ type delivery struct {
 	ApprovalID string `json:"approval_id"`
 }
 
-func (w worker) post(ctx context.Context, endpoint, token, key string, body any, result any) (int, error) {
+func (w worker) post(ctx context.Context, endpoint, token, correlation string, body any, result any) (int, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return 0, err
@@ -41,8 +41,11 @@ func (w worker) post(ctx context.Context, endpoint, token, key string, body any,
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	if key != "" {
-		req.Header.Set("Idempotency-Key", key)
+	if correlation != "" {
+		req.Header.Set("X-Correlation-ID", correlation)
+		if result == nil {
+			req.Header.Set("Idempotency-Key", correlation)
+		}
 	}
 	res, err := w.client.Do(req)
 	if err != nil {
@@ -60,11 +63,16 @@ func (w worker) post(ctx context.Context, endpoint, token, key string, body any,
 
 func (w worker) once(ctx context.Context) (bool, error) {
 	var job *delivery
-	_, err := w.post(ctx, w.api+"/rpc/claim_delivery", w.token, "", struct{}{}, &job)
-	if err != nil || job == nil {
+	status, err := w.post(ctx, w.api+"/rpc/claim_delivery", w.token, "", struct{}{}, &job)
+	if err != nil {
+		slog.Error("claim failed", "rpc_status", status)
 		return false, err
 	}
+	if job == nil {
+		return false, nil
+	}
 	if job.ID == "" || job.Lease == "" || job.ApprovalID == "" {
+		slog.Error("incomplete claim")
 		return false, fmt.Errorf("incomplete claim")
 	}
 	start := time.Now()
@@ -74,11 +82,19 @@ func (w worker) once(ctx context.Context) (bool, error) {
 	if err != nil {
 		code = 0
 	}
+	providerMS := time.Since(start).Milliseconds()
+	log := slog.With("delivery_id", job.ID, "provider_status", code, "provider_ms", providerMS)
+	start = time.Now()
 	var outcome string
-	_, err = w.post(ctx, w.api+"/rpc/finish_delivery", w.token, "", map[string]any{
+	status, err = w.post(ctx, w.api+"/rpc/finish_delivery", w.token, job.ID, map[string]any{
 		"p_id": job.ID, "p_lease": job.Lease, "p_status": code,
 	}, &outcome)
-	slog.Info("delivery", "job", job.ID, "status", code, "outcome", outcome, "elapsed_ms", time.Since(start).Milliseconds())
+	log = log.With("ack_ms", time.Since(start).Milliseconds(), "rpc_status", status)
+	if err != nil {
+		log.Error("delivery acknowledgment failed")
+	} else {
+		log.Info("delivery", "outcome", outcome)
+	}
 	return true, err
 }
 
@@ -108,9 +124,6 @@ func main() {
 	defer cancel()
 	for ctx.Err() == nil {
 		found, err := w.once(ctx)
-		if err != nil {
-			slog.Error("delivery RPC failed")
-		}
 		if !found || err != nil {
 			select {
 			case <-ctx.Done():

@@ -8,3 +8,6 @@ CREATE EXTENSION pgtap;
 CREATE ROLE app_dispatcher NOLOGIN;
 CREATE ROLE app_member NOLOGIN;
 GRANT app_dispatcher, app_member TO api_authenticator;
+-- Local Unix socket only. Never grant to api_authenticator.
+CREATE ROLE app_observer LOGIN;
+ALTER ROLE app_observer SET default_transaction_read_only = on;
