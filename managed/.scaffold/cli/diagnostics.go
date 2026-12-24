@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -25,7 +26,7 @@ func diagnosticArgs(args []string) ([]string, error) {
 	flags.SetOutput(io.Discard)
 	flags.Bool("json", false, "machine-readable output (default)")
 	var params []string
-	var machine, shard int64
+	var machine, shard string
 	switch name {
 	case "health", "failures":
 	case "inspect":
@@ -35,8 +36,8 @@ func diagnosticArgs(args []string) ([]string, error) {
 		params = append(params, "-v", "workflow="+rest[0])
 		rest = rest[1:]
 	case "trace":
-		flags.Int64Var(&machine, "machine", 0, "machine id")
-		flags.Int64Var(&shard, "shard", -1, "shard id")
+		flags.StringVar(&machine, "machine", "", "machine id")
+		flags.StringVar(&shard, "shard", "", "shard id")
 	default:
 		return nil, usage
 	}
@@ -44,10 +45,12 @@ func diagnosticArgs(args []string) ([]string, error) {
 		return nil, usage
 	}
 	if name == "trace" {
-		if machine < 1 || shard < 0 {
+		m, machineErr := strconv.ParseUint(machine, 10, 63)
+		s, shardErr := strconv.ParseUint(shard, 10, 63)
+		if machineErr != nil || shardErr != nil || m == 0 {
 			return nil, usage
 		}
-		params = append(params, "-v", fmt.Sprintf("machine=%d", machine), "-v", fmt.Sprintf("shard=%d", shard))
+		params = append(params, "-v", fmt.Sprintf("machine=%d", m), "-v", fmt.Sprintf("shard=%d", s))
 	}
 	return params, nil
 }

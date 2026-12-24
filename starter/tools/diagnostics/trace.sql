@@ -16,9 +16,11 @@ WITH states AS (
   WHERE shard_id = :'shard'::bigint AND machine_id = :'machine'::bigint
   ORDER BY created_at DESC,delivery_id LIMIT 101
 ), history AS (
-  SELECT j.*, coalesce((SELECT jsonb_agg(to_jsonb(a) - 'delivery_id' ORDER BY started_at)
-    FROM observability.delivery_attempts a WHERE a.delivery_id = j.delivery_id),'[]'::jsonb) AS history
-  FROM jobs j
+  SELECT j.delivery_id,j.created_at,j.status,j.attempts,j.due_at,
+    coalesce(jsonb_agg(to_jsonb(a) - 'delivery_id' ORDER BY a.started_at)
+      FILTER (WHERE a.delivery_id IS NOT NULL),'[]'::jsonb) AS history
+  FROM jobs j LEFT JOIN observability.delivery_attempts a USING (delivery_id)
+  GROUP BY j.delivery_id,j.created_at,j.status,j.attempts,j.due_at
 )
 SELECT jsonb_build_object('machine', :'machine', 'shard', :'shard',
   'found', EXISTS (SELECT FROM states),
@@ -26,4 +28,4 @@ SELECT jsonb_build_object('machine', :'machine', 'shard', :'shard',
     OR (SELECT count(*) > 100 FROM jobs),
   'states', coalesce((SELECT jsonb_agg(states ORDER BY entered_at DESC,state_id) - 100 FROM states),'[]'::jsonb),
   'events', coalesce((SELECT jsonb_agg(events ORDER BY created_at DESC,id::bigint DESC) - 100 FROM events),'[]'::jsonb),
-  'deliveries', coalesce((SELECT jsonb_agg(history ORDER BY created_at DESC,delivery_id) - 100 FROM history),'[]'::jsonb));
+  'deliveries', coalesce((SELECT jsonb_agg(h ORDER BY created_at DESC,delivery_id) - 100 FROM history h),'[]'::jsonb));

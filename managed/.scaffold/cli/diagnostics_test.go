@@ -6,6 +6,10 @@ import (
 )
 
 func TestDiagnosticArgs(t *testing.T) {
+	params, err := diagnosticArgs(strings.Fields("trace --machine 010 --shard 08"))
+	if err != nil || strings.Join(params, " ") != "-v machine=10 -v shard=8" {
+		t.Fatal("machine and shard IDs must parse as decimal")
+	}
 	for _, line := range []string{"health --json", "failures", "inspect approval --json", "trace --shard 0 --machine 9223372036854775807 --json"} {
 		if _, err := diagnosticArgs(strings.Fields(line)); err != nil {
 			t.Errorf("%s: %v", line, err)
