@@ -1,3 +1,4 @@
+database: owner app_migrator
 function api.claim_delivery(): runs as app_dispatcher_command, callable by app_dispatcher
 function api.delivery_metrics(): runs as app_dispatcher_command, callable by app_dispatcher, app_owner
 function api.finish_delivery(p_id uuid, p_lease uuid, p_status integer): runs as app_dispatcher_command, callable by app_dispatcher

@@ -19,8 +19,11 @@ WITH namespaces AS (
 ), role_names AS (
   SELECT oid, rolname::text AS name FROM pg_roles UNION ALL SELECT 0, 'PUBLIC'
 ), lines AS (
+  SELECT 'database: owner ' || pg_get_userbyid(datdba) AS line
+  FROM pg_database WHERE datname = current_database()
+  UNION ALL
   SELECT 'role ' || r.rolname || concat(CASE WHEN r.rolcanlogin THEN ' login' END,
-      CASE WHEN r.rolsuper THEN ' superuser' END, CASE WHEN r.rolbypassrls THEN ' bypassrls' END) AS line
+      CASE WHEN r.rolsuper THEN ' superuser' END, CASE WHEN r.rolbypassrls THEN ' bypassrls' END)
   FROM pg_roles r WHERE r.rolname !~ '^pg_' AND r.rolname <> current_user
   UNION ALL
   SELECT format('member %s can become %s', m.rolname, r.rolname)

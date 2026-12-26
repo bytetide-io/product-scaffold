@@ -36,7 +36,7 @@ ALTER FUNCTION api.unrestricted() OWNER TO app_owner;
 \i /guardrails.sql
 SQL
 )
-for failure in 'application tables' 'application functions' 'API callers cannot' 'API callers write' 'privileged API'; do
+for failure in 'application tables' 'application functions' 'API callers cannot' 'API callers write' 'privileged functions'; do
   if ! echo "$report" | grep -q "^not ok .* - $failure"; then
     echo "$report" >&2
     echo "Missing guardrail failure for $failure" >&2
@@ -59,27 +59,42 @@ SQL
   fi
 done
 
-# Nor may a role PostgREST can become pass by owning the database, even one
-# that has nothing to do with the API owner.
-report=$(sql <<'SQL'
+# Nor may PostgREST's login become a database owner that has nothing to do with
+# the API owner, whatever the product calls that login.
+for login in api_authenticator authenticator; do
+  report=$(sql <<SQL
 CREATE ROLE rogue NOLOGIN BYPASSRLS;
-GRANT USAGE ON SCHEMA api TO rogue;
-GRANT UPDATE ON app.approval TO rogue;
-GRANT rogue TO api_authenticator;
+SELECT 'CREATE ROLE authenticator LOGIN NOINHERIT' WHERE '$login' = 'authenticator' \\gexec
+GRANT rogue TO $login;
 ALTER DATABASE starter OWNER TO rogue;
-\i /guardrails.sql
+\\i /guardrails.sql
 ALTER DATABASE starter OWNER TO app_migrator;
-DROP OWNED BY rogue;
 DROP ROLE rogue;
+DROP ROLE IF EXISTS authenticator;
 SQL
 )
-for finding in '(rogue)' '(rogue,app.approval)'; do
-  if ! echo "$report" | grep -qF "$finding"; then
+  if ! echo "$report" | grep -qF "($login)"; then
     echo "$report" >&2
-    echo "Expected the guardrails to report $finding" >&2
+    echo "Expected the guardrails to refuse $login as a database owner" >&2
     exit 1
   fi
 done
+
+# A migration that forgets SET ROLE must not leave a privileged function with
+# the migration role, even outside the API schema.
+migrate <<'SQL'
+CREATE SCHEMA forgotten;
+CREATE FUNCTION forgotten.read() RETURNS int LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS 'SELECT 1';
+REVOKE EXECUTE ON FUNCTION forgotten.read() FROM PUBLIC;
+SQL
+report=$(sql -c '\i /guardrails.sql')
+migrate -c 'DROP SCHEMA forgotten CASCADE'
+if ! echo "$report" | grep -qF '("forgotten.read()",app_migrator)'; then
+  echo "$report" >&2
+  echo 'Expected the guardrails to refuse a privileged function of the migration role' >&2
+  exit 1
+fi
 
 # The same changes must show up as a reviewable permission difference.
 if report=$(make access-check COMPOSE_PROJECT_NAME="$project" 2>&1) ||
