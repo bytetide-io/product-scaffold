@@ -26,10 +26,9 @@ const (
 
 var (
 	mergePath = regexp.MustCompile(`^(?:https://api\.github\.com)?/?repos/([\w.-]+/[\w.-]+)/pulls/(\d+)/merge$`)
-	// A merge path in raw text, also with a variable or a $(command) in it.
-	rawMergePath = regexp.MustCompile(`(?:pulls/[^/\s]+|\))/merge(?:$|[^\w.-])`)
-	// A gh api merge inside a quoted script or "$(command)".
-	quotedAPIMerge = regexp.MustCompile(`(?s)\bgh\b.*\bapi\b.*/merge(?:$|[^\w.-])`)
+	// In text that calls the API, every path ending in /merge must be a merge we parsed.
+	callsAPI = regexp.MustCompile(`(?s)\bgh\b.*\bapi\b|pulls/`)
+	apiPath  = regexp.MustCompile(`/merge(?:$|[^\w.-])`)
 	// These skip the pull request, or merge later when its head may have moved.
 	unsafeMerge = regexp.MustCompile(`mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|/auto_merge\b|repos/\S+/merges\b`)
 	prMerge     = regexp.MustCompile(`\bpr\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*merge\b`)
@@ -76,6 +75,7 @@ func guardMerge(command string) error {
 
 // merges lists the pull requests a shell command would merge.
 func merges(command string) ([]pullRequest, error) {
+	command = strings.ReplaceAll(command, "\\\n", "") // the shell joins these lines
 	if unsafeMerge.MatchString(command) {
 		return nil, errors.New("merge one reviewed pull request, as " + prForm + hint)
 	}
@@ -104,12 +104,11 @@ func merges(command string) ([]pullRequest, error) {
 			found = append(found, pr)
 		}
 		// Catches merges inside quotes, such as sh -c "gh pr merge 1".
-		text := strings.Join(words, " ")
-		if len(prMerge.FindAllString(text, -1)) > prMerges || kind != "api" && quotedAPIMerge.MatchString(text) {
+		if len(prMerge.FindAllString(strings.Join(words, " "), -1)) > prMerges {
 			return nil, errors.New("run the merge as a plain command, as " + prForm + hint)
 		}
 	}
-	if len(rawMergePath.FindAllString(command, -1)) > apiMerges {
+	if callsAPI.MatchString(command) && len(apiPath.FindAllString(command, -1)) > apiMerges {
 		return nil, errors.New("write the merge literally, as " + apiForm + hint)
 	}
 	return found, nil
@@ -152,6 +151,10 @@ func ghMerge(words []string) (pr pullRequest, kind string, err error) {
 		case !strings.HasPrefix(word, "-"):
 			args = append(args, word)
 		}
+	}
+	if len(args) == 1 && args[0] == "pr" {
+		// A $(command) cut the rest off, so this may be a merge.
+		return pr, "", errors.New("put the pr subcommand right after gh pr" + hint)
 	}
 	if len(args) < 2 || args[0] != "pr" || args[1] != "merge" {
 		return pr, "", nil
