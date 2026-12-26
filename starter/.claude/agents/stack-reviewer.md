@@ -14,3 +14,8 @@ Report concrete defects with file and line and check test
 coverage for migrations, RLS, event transitions and deployments. Name the
 commit you reviewed and give an explicit pass or fail verdict. Do not edit,
 merge or approve the PR on the author's behalf.
+
+End the report with exactly one marker line for the commit you reviewed, with
+its full SHA: `<!-- scaffold-review verdict=pass sha=<head-sha> -->` when you
+found no defects, otherwise `verdict=fail`. The merge guard accepts only a pass
+for the current head, so a new push needs a new review.

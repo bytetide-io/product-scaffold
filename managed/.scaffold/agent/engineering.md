@@ -54,7 +54,10 @@
   with an explicit currency. Load secrets from the environment or Secret
   Manager and keep them out of the repository and logs.
 - Use one issue per PR. Run `make ci` on the proposed commit.
-  Have an independent reviewer inspect that commit before merging. Review
+  Have an independent reviewer inspect that commit before merging, and post
+  its report with the marker line as a PR comment. The merge guard refuses a
+  merge until every check on the head is green and that review passed. Merge
+  with `gh pr merge NUMBER -R OWNER/REPO`. Never work around the guard. Review
   Terraform plans for deletion, replacement, or IAM changes before any apply.
 
 ## Improve the scaffold upstream

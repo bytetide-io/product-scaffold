@@ -1,0 +1,137 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestMerges(t *testing.T) {
+	for _, command := range []string{
+		"ls", "git log --merges", "echo merge", "git merge origin/main", "git merge-base a b",
+		"gh pr view 20", "gh api repos/o/r/pulls/20", `git commit -m "Don't merge yet"`,
+		"echo 'unclosed", "# don't\nls",
+	} {
+		if got, err := merges(command); err != nil || len(got) != 0 {
+			t.Errorf("%s: got %v, %v", command, got, err)
+		}
+	}
+
+	pr := pullRequest{"o/r", "20"}
+	for command, want := range map[string][]pullRequest{
+		"gh api -X PUT repos/o/r/pulls/20/merge -f merge_method=squash": {pr},
+		"curl -X PUT https://api.github.com/repos/o/r/pulls/20/merge":   {pr},
+		"gh pr merge 20 -R o/r":                                                   {pr},
+		"gh pr merge --squash 20 -Ro/r":                                           {pr},
+		"/usr/bin/gh pr merge 20 --repo=o/r":                                      {pr},
+		"gh pr merge https://github.com/o/r/pull/20":                              {pr},
+		"gh -R o/r pr merge 20 --squash":                                          {pr},
+		"gh --repo o/r pr merge 20":                                               {pr},
+		"gh pr -R o/r merge 20":                                                   {pr},
+		"gh pr --repo=o/r merge 20":                                               {pr},
+		`gh pr merge 20 -R o/r --subject "A-1: a; b && c | d"`:                    {pr},
+		"echo merge && gh pr merge 20 -R o/r":                                     {pr},
+		"gh pr merge 20 -R o/r && gh pr merge 21 -R o/r":                          {pr, {"o/r", "21"}},
+		"gh pr checks 20 --watch\ngh pr merge 20 -R o/r":                          {pr},
+		"gh pr merge 20 \\\n  -R o/r":                                             {pr},
+		"(gh pr merge 20 -R o/r)":                                                 {pr},
+		"echo $(gh pr merge 20 -R o/r)":                                           {pr},
+		"# don't wait\ngh pr merge 20 -R o/r 2>&1 | tail":                         {pr},
+		"gh pr merge 20 -R o/r; gh api -X PUT repos/a/b/pulls/3/merge":            {{"a/b", "3"}, pr},
+		"gh pr merge 20 -R o/r --author-email a@example.invalid --delete-branch":  {pr},
+		"gh pr merge 20 -R o/r --match-head-commit abc --body 'it is \"ready\"' ": {pr},
+	} {
+		if got, err := merges(command); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, %v", command, got, err)
+		}
+	}
+
+	for _, command := range []string{
+		"gh pr merge 20 -R o/r --auto", "gh pr merge 20 -R", "gh pr merge --squash -R o/r",
+		"gh pr merge a-branch -R o/r", "cd /x && gh pr merge", "gh pr merge 20", "gh pr merge $N -R o/r",
+		"GH_REPO=a/b gh pr merge 20", "gh pr merge 20 -R $REPO",
+		"gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+		"gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'",
+		"gh api -X PUT repos/{owner}/{repo}/pulls/20/merge",
+		"gh api -X PUT repos/o/r/pulls/$(cat n)/merge",
+		"gh api -X PUT repos/o/r/pulls/20/merge; gh api -X PUT repos/o/r/pulls/$N/merge",
+		`gh pr merge 20 -R o/r --body "unclosed`,
+		`sh -c "gh pr merge 20 -R o/r"`,
+		`gh pr merge 20 -R o/r; sh -c "gh pr merge 21 -R o/r"`,
+		`gh pr merge 20 -R o/r --body "$(gh pr merge 21 -R o/r)"`,
+	} {
+		if got, err := merges(command); err == nil {
+			t.Errorf("allowed %s as %v", command, got)
+		}
+	}
+}
+
+func TestMergeable(t *testing.T) {
+	const passed = `{"name":"check","status":"completed","conclusion":"success","app":{"slug":"github-actions"}}`
+	review := func(verdict, sha string) string {
+		return fmt.Sprintf("report\n<!-- scaffold-review verdict=%s sha=%s -->", verdict, sha)
+	}
+	pass, fail := review("pass", "abc"), review("fail", "abc")
+	many := slices.Repeat([]string{passed}, 100)
+	for name, c := range map[string]struct {
+		runs, comments []string
+		status         string
+		want           string
+	}{
+		"green and reviewed":      {runs: []string{passed}, comments: []string{pass}},
+		"later review passed":     {runs: []string{passed}, comments: []string{fail, pass}},
+		"skipped check":           {runs: []string{passed, `{"name":"x","status":"completed","conclusion":"skipped"}`}, comments: []string{pass}},
+		"green status":            {runs: []string{passed}, comments: []string{pass}, status: `{"state":"success","total_count":1}`},
+		"no review":               {runs: []string{passed}, want: "missing"},
+		"review of another head":  {runs: []string{passed}, comments: []string{review("pass", "old")}, want: "missing"},
+		"newest review failed":    {runs: []string{passed}, comments: []string{pass, fail}, want: "is fail"},
+		"failure on second page":  {runs: []string{passed}, comments: append(slices.Repeat([]string{pass}, 100), fail), want: "is fail"},
+		"no checks":               {comments: []string{pass}, want: "GitHub Actions"},
+		"only another app":        {runs: []string{`{"name":"x","status":"completed","conclusion":"success","app":{"slug":"other"}}`}, comments: []string{pass}, want: "GitHub Actions"},
+		"running":                 {runs: []string{passed, `{"name":"x","status":"in_progress","conclusion":null}`}, comments: []string{pass}, want: "not green"},
+		"red":                     {runs: []string{passed, `{"name":"x","status":"completed","conclusion":"failure"}`}, comments: []string{pass}, want: "not green"},
+		"red on second page":      {runs: append(many, `{"name":"x","status":"completed","conclusion":"failure"}`), comments: []string{pass}, want: "not green"},
+		"red status":              {runs: []string{passed}, comments: []string{pass}, status: `{"state":"failure","total_count":1}`, want: "commit status"},
+		"unreadable check status": {runs: []string{passed}, comments: []string{pass}, status: "unavailable", want: "unavailable"},
+	} {
+		page := func(items []string, path string) string {
+			start := 0
+			if strings.HasSuffix(path, "&page=2") {
+				start = min(100, len(items))
+			}
+			return "[" + strings.Join(items[start:min(start+100, len(items))], ",") + "]"
+		}
+		get := func(path string) ([]byte, error) {
+			switch endpoint, _, _ := strings.Cut(path, "?"); endpoint {
+			case "repos/o/r/pulls/7":
+				return []byte(`{"head":{"sha":"abc"}}`), nil
+			case "repos/o/r/commits/abc/check-runs":
+				return []byte(`{"check_runs":` + page(c.runs, path) + `}`), nil
+			case "repos/o/r/commits/abc/status":
+				if c.status == "unavailable" {
+					return nil, errors.New(c.status)
+				}
+				if c.status == "" {
+					return []byte(`{"state":"pending","total_count":0}`), nil
+				}
+				return []byte(c.status), nil
+			case "repos/o/r/issues/7/comments":
+				var bodies []string
+				for _, comment := range c.comments {
+					body, err := json.Marshal(map[string]string{"body": comment})
+					require(t, err)
+					bodies = append(bodies, string(body))
+				}
+				return []byte(page(bodies, path)), nil
+			}
+			return nil, fmt.Errorf("unexpected path %s", path)
+		}
+		err := mergeable(get, pullRequest{"o/r", "7"})
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: expected %q, got %v", name, c.want, err)
+		}
+	}
+}
