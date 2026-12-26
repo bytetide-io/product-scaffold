@@ -15,6 +15,7 @@ func TestMerges(t *testing.T) {
 		"gh pr view 20", "gh api repos/o/r/pulls/20", `git commit -m "Don't merge yet"`,
 		"echo 'unclosed", "# don't\nls",
 		"gh api repos/o/r/pulls/5/files --jq '.[].filename' | grep cli/merge.go",
+		"cat $(pwd)/merge.go", "gh api repos/o/r/contents/cli/merge.go",
 		"gh api repos/o/r/pulls/5 > /tmp/a; git show origin/main:cli/merge.go",
 	} {
 		if got, err := merges(command); err != nil || len(got) != 0 {
@@ -71,6 +72,11 @@ func TestMerges(t *testing.T) {
 		"PR=repos/o/r/pulls/20\ngh api $PR\ngh api -X PUT $PR/merge -f SHA",
 		`URL=$(gh api 'repos/o/r/pulls?head=o:b' --jq '.[0].url'); gh api -X PUT "$URL/merge" -f SHA`,
 		"gh api -X PUT repos/o/r/pulls/20/merge -f SHA; gh api -X PUT repos/o/r/pulls/$N/merge -f SHA",
+		"URL=repos/o/r/pulls/5\nRESP=\"$(gh api -X PUT \"$URL/merge\" -f merge_method=squash)\"",
+		`echo "merged: $(gh api -X PUT $URL/merge --jq .merged)"`,
+		`if [ "$(gh api -X PUT "$URL/merge" --jq .merged)" = true ]; then echo ok; fi`,
+		`echo "$(gh api -X PUT "$P/5/merge")"`,
+		`timeout 60 bash -c 'gh api -X PUT "$URL/merge"'`,
 		"curl -X PUT https://api.github.com/repos/o/r/pulls/20/merge",
 		`sh -c "gh api -X PUT repos/o/r/pulls/20/merge -f SHA"`,
 		`gh pr merge 20 -R o/r PIN --body "unclosed`,
