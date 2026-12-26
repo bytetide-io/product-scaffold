@@ -88,9 +88,11 @@ agent misses an instruction.
   existing migrations and Sqitch plan entries stay intact.
 - The merge hook blocks `gh pr merge` and the `gh api` merge call unless every
   check on the PR's head is green and the newest review comment naming that
-  commit passed. A command it cannot parse is blocked too. It guides agents
-  and does not see merges made on GitHub or through other tools, and it trusts
-  anyone who can comment on the PR. Keep the main branch protected as well.
+  commit passed. A merge must name that commit, so GitHub refuses it if the
+  head moves. A merge it cannot parse is blocked too. It guides agents. It does
+  not see merges made on GitHub, through other tools or hidden in variables and
+  files, and it trusts anyone who can comment on the PR. Keep the main branch
+  protected as well.
 - [Shared pgTAP checks](managed/.scaffold/db/guardrails.sql) inspect the
   database for missing row-level security, tables exposed through the API
   schema, and functions that anyone can execute. Privileged API commands must
@@ -332,7 +334,8 @@ The shared CLI now also checks merges. Existing products turn it on themselves.
    The guard blocks when it cannot read them. It expects at least one passing
    GitHub Actions check.
 4. Ask your agent to run `gh pr merge 1` and verify that it is blocked.
-   Merges must name the repository, as `gh pr merge NUMBER -R OWNER/REPO`.
+   Merges must name the repository and commit, as
+   `gh pr merge NUMBER -R OWNER/REPO --match-head-commit FULL_SHA`.
 
 ### Workflow diagnostics upgrade
 

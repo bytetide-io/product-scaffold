@@ -16,18 +16,27 @@ import (
 // is green and the newest review marker for that exact head says pass.
 // Whatever it cannot parse, resolve or read is refused too.
 
-type pullRequest struct{ repo, number string }
+type pullRequest struct{ repo, number, sha string }
+
+const (
+	apiForm = "gh api -X PUT repos/OWNER/REPO/pulls/NUMBER/merge -f sha=FULL_SHA"
+	prForm  = "gh pr merge NUMBER -R OWNER/REPO --match-head-commit FULL_SHA"
+)
 
 var (
-	mergePath    = regexp.MustCompile(`repos/([\w.-]+/[\w.-]+)/pulls/(\d+)/merge\b`)
-	anyMergePath = regexp.MustCompile(`pulls/[^\n]*?/merge\b`)
-	// These merge later, when the head may have moved, or hide the pull request.
-	unsafeMerge = regexp.MustCompile(`mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|/auto_merge\b`)
+	mergePath = regexp.MustCompile(`^(?:https://api\.github\.com)?/?repos/([\w.-]+/[\w.-]+)/pulls/(\d+)/merge$`)
+	// A merge path in raw text, also with a variable or a $(command) in it.
+	rawMergePath = regexp.MustCompile(`(?:pulls/[^/\s]+|\))/merge\b`)
+	// These skip the pull request, or merge later when its head may have moved.
+	unsafeMerge = regexp.MustCompile(`mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|/auto_merge\b|repos/\S+/merges\b`)
 	prMerge     = regexp.MustCompile(`\bpr\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*merge\b`)
 	maybeMerge  = regexp.MustCompile(`(?s)\b(?:gh|pr|pulls)\b.*merge`)
 	prURL       = regexp.MustCompile(`^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$`)
 	repoName    = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
 	number      = regexp.MustCompile(`^\d+$`)
+	fullSHA     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	// Combined short flags such as -st hide that the next word is a value.
+	hiddenValue = regexp.MustCompile(`^-[^-RbFtA][^-]*[RbFtA]`)
 )
 
 var valueFlags = []string{"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject",
@@ -42,6 +51,10 @@ func guardMerge(command string) error {
 		get := func(path string) ([]byte, error) {
 			out, err := exec.CommandContext(ctx, "gh", "api", path).Output()
 			if err != nil {
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					err = fmt.Errorf("%w %s", err, exit.Stderr)
+				}
 				return nil, fmt.Errorf("could not read %s from GitHub: %w", path, err)
 			}
 			return out, nil
@@ -61,14 +74,7 @@ func guardMerge(command string) error {
 // merges lists the pull requests a shell command would merge.
 func merges(command string) ([]pullRequest, error) {
 	if unsafeMerge.MatchString(command) {
-		return nil, errors.New("merge now, with gh api -X PUT repos/OWNER/REPO/pulls/NUMBER/merge, not through GraphQL, auto-merge or a queue")
-	}
-	var found []pullRequest
-	for _, m := range mergePath.FindAllStringSubmatch(command, -1) {
-		found = append(found, pullRequest{m[1], m[2]})
-	}
-	if len(anyMergePath.FindAllString(command, -1)) > len(found) {
-		return nil, errors.New("write the path literally, as repos/OWNER/REPO/pulls/NUMBER/merge")
+		return nil, errors.New("merge one reviewed pull request, as " + prForm)
 	}
 	commands, err := splitCommands(command)
 	if err != nil {
@@ -77,71 +83,105 @@ func merges(command string) ([]pullRequest, error) {
 		}
 		return nil, nil
 	}
+	var found []pullRequest
+	apiMerges := 0
 	for _, words := range commands {
-		pr, ok, err := ghMerge(words)
+		pr, kind, err := ghMerge(words)
 		if err != nil {
 			return nil, err
 		}
-		parsed := 0
-		if ok {
-			parsed = 1
+		prMerges := 0
+		switch kind {
+		case "api":
+			apiMerges++
+		case "pr":
+			prMerges++
+		}
+		if kind != "" {
 			found = append(found, pr)
 		}
 		// Catches merges inside quotes, such as sh -c "gh pr merge 1".
-		if len(prMerge.FindAllString(strings.Join(words, " "), -1)) > parsed {
+		if len(prMerge.FindAllString(strings.Join(words, " "), -1)) > prMerges {
 			return nil, errors.New("run gh pr merge as a plain command. If this only mentions a merge, put the text in a file")
 		}
+	}
+	if len(rawMergePath.FindAllString(command, -1)) > apiMerges {
+		return nil, errors.New("write the merge literally, as " + apiForm)
 	}
 	return found, nil
 }
 
-// ghMerge reads one simple command. ok is false when it is not a gh pr merge.
-func ghMerge(words []string) (pr pullRequest, ok bool, err error) {
+// ghMerge reads one simple command. kind is "api" or "pr" for a merge, else empty.
+func ghMerge(words []string) (pr pullRequest, kind string, err error) {
 	at := slices.IndexFunc(words, func(w string) bool { return w == "gh" || strings.HasSuffix(w, "/gh") })
 	if at < 0 {
-		return pr, false, nil
+		return pr, "", nil
+	}
+	words = words[at+1:]
+	if slices.Contains(words, "api") {
+		return apiMerge(words)
 	}
 	var args []string
-	auto := false
-	for rest := words[at+1:]; len(rest) > 0; rest = rest[1:] {
-		word := rest[0]
+	unsafe := false
+	for i := 0; i < len(words); i++ {
+		word := words[i]
 		switch {
 		case slices.Contains(valueFlags, word):
-			if len(rest) < 2 {
-				// A command that is not a merge fails on its own.
-				rest = append(rest, "")
+			i++
+			if i == len(words) {
+				break // gh refuses a flag without its value.
 			}
-			if word == "-R" || word == "--repo" {
-				pr.repo = rest[1]
+			switch word {
+			case "-R", "--repo":
+				pr.repo = words[i]
+			case "--match-head-commit":
+				pr.sha = words[i]
 			}
-			rest = rest[1:]
 		case strings.HasPrefix(word, "--repo="):
 			pr.repo = strings.TrimPrefix(word, "--repo=")
+		case strings.HasPrefix(word, "--match-head-commit="):
+			pr.sha = strings.TrimPrefix(word, "--match-head-commit=")
 		case strings.HasPrefix(word, "-R"):
 			pr.repo = strings.TrimPrefix(word[2:], "=")
-		case word == "--auto" || strings.HasPrefix(word, "--auto="):
-			auto = true
+		case word == "--auto" || strings.HasPrefix(word, "--auto=") || hiddenValue.MatchString(word):
+			unsafe = true
 		case !strings.HasPrefix(word, "-"):
 			args = append(args, word)
 		}
 	}
 	if len(args) < 2 || args[0] != "pr" || args[1] != "merge" {
-		return pr, false, nil
-	}
-	if auto {
-		return pr, true, errors.New("auto-merge could merge a later commit than the one reviewed")
+		return pr, "", nil
 	}
 	if len(args) > 2 {
 		pr.number = args[2]
 		if m := prURL.FindStringSubmatch(args[2]); m != nil {
-			pr = pullRequest{m[1], m[2]}
+			pr.repo, pr.number = m[1], m[2]
 		}
 	}
 	// The directory or GH_REPO may point gh elsewhere, so never guess the repository.
-	if !number.MatchString(pr.number) || !repoName.MatchString(pr.repo) {
-		return pr, true, errors.New("name the pull request and repository, as gh pr merge NUMBER -R OWNER/REPO")
+	// The commit makes GitHub refuse a head that moved after this check.
+	if unsafe || !number.MatchString(pr.number) || !repoName.MatchString(pr.repo) || !fullSHA.MatchString(pr.sha) {
+		return pr, "pr", errors.New("write the merge literally, without --auto or combined flags, as " + prForm)
 	}
-	return pr, true, nil
+	return pr, "pr", nil
+}
+
+func apiMerge(words []string) (pr pullRequest, kind string, err error) {
+	for _, word := range words {
+		if path, _, _ := strings.Cut(word, "?"); strings.HasSuffix(path, "/merge") {
+			kind = "api"
+			if m := mergePath.FindStringSubmatch(word); m != nil {
+				pr.repo, pr.number = m[1], m[2]
+			}
+		}
+		if sha, ok := strings.CutPrefix(word, "sha="); ok {
+			pr.sha = sha
+		}
+	}
+	if kind != "" && (pr.number == "" || !fullSHA.MatchString(pr.sha)) {
+		return pr, kind, errors.New("write the merge literally, as " + apiForm)
+	}
+	return pr, kind, nil
 }
 
 // splitCommands splits shell text into simple commands and their unquoted words.
@@ -209,8 +249,8 @@ func mergeable(get func(path string) ([]byte, error), pr pullRequest) error {
 		return err
 	}
 	head := pull.Head.SHA
-	if head == "" {
-		return fmt.Errorf("could not find the head of pull request %s", pr.number)
+	if head != pr.sha {
+		return fmt.Errorf("the head of pull request %s is %q, not %s", pr.number, head, pr.sha)
 	}
 
 	type checkRun struct {

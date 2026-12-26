@@ -14,56 +14,71 @@ func TestMerges(t *testing.T) {
 		"ls", "git log --merges", "echo merge", "git merge origin/main", "git merge-base a b",
 		"gh pr view 20", "gh api repos/o/r/pulls/20", `git commit -m "Don't merge yet"`,
 		"echo 'unclosed", "# don't\nls",
+		"gh api repos/o/r/pulls/5/files --jq '.[].filename' | grep cli/merge.go",
+		"gh api repos/o/r/pulls/5 > /tmp/a; git show origin/main:cli/merge.go",
 	} {
 		if got, err := merges(command); err != nil || len(got) != 0 {
 			t.Errorf("%s: got %v, %v", command, got, err)
 		}
 	}
 
-	pr := pullRequest{"o/r", "20"}
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	pr, other := pullRequest{"o/r", "20", sha}, pullRequest{"a/b", "21", sha}
+	// PIN stands for the flag that ties the merge to the reviewed commit.
+	pin := func(command string) string {
+		return strings.NewReplacer("PIN", "--match-head-commit "+sha, "SHA", "sha="+sha).Replace(command)
+	}
 	for command, want := range map[string][]pullRequest{
-		"gh api -X PUT repos/o/r/pulls/20/merge -f merge_method=squash": {pr},
-		"curl -X PUT https://api.github.com/repos/o/r/pulls/20/merge":   {pr},
-		"gh pr merge 20 -R o/r":                                                   {pr},
-		"gh pr merge --squash 20 -Ro/r":                                           {pr},
-		"/usr/bin/gh pr merge 20 --repo=o/r":                                      {pr},
-		"gh pr merge https://github.com/o/r/pull/20":                              {pr},
-		"gh -R o/r pr merge 20 --squash":                                          {pr},
-		"gh --repo o/r pr merge 20":                                               {pr},
-		"gh pr -R o/r merge 20":                                                   {pr},
-		"gh pr --repo=o/r merge 20":                                               {pr},
-		`gh pr merge 20 -R o/r --subject "A-1: a; b && c | d"`:                    {pr},
-		"echo merge && gh pr merge 20 -R o/r":                                     {pr},
-		"gh pr merge 20 -R o/r && gh pr merge 21 -R o/r":                          {pr, {"o/r", "21"}},
-		"gh pr checks 20 --watch\ngh pr merge 20 -R o/r":                          {pr},
-		"gh pr merge 20 \\\n  -R o/r":                                             {pr},
-		"(gh pr merge 20 -R o/r)":                                                 {pr},
-		"echo $(gh pr merge 20 -R o/r)":                                           {pr},
-		"# don't wait\ngh pr merge 20 -R o/r 2>&1 | tail":                         {pr},
-		"gh pr merge 20 -R o/r; gh api -X PUT repos/a/b/pulls/3/merge":            {{"a/b", "3"}, pr},
-		"gh pr merge 20 -R o/r --author-email a@example.invalid --delete-branch":  {pr},
-		"gh pr merge 20 -R o/r --match-head-commit abc --body 'it is \"ready\"' ": {pr},
+		"gh api -X PUT repos/o/r/pulls/20/merge -f merge_method=squash -f SHA":     {pr},
+		"gh api -X PUT https://api.github.com/repos/o/r/pulls/20/merge -f SHA":     {pr},
+		"gh api -X PUT repos/o/r/pulls/20/\\\nmerge -f SHA":                        {pr},
+		"gh pr merge 20 -R o/r PIN":                                                {pr},
+		"gh pr merge --squash 20 -Ro/r PIN":                                        {pr},
+		"/usr/bin/gh pr merge 20 --repo=o/r PIN":                                   {pr},
+		"gh pr merge 20 -R o/r --match-head-commit=" + sha:                         {pr},
+		"gh pr merge https://github.com/o/r/pull/20 PIN":                           {pr},
+		"gh -R o/r pr merge 20 --squash PIN":                                       {pr},
+		"gh --repo o/r pr merge 20 PIN":                                            {pr},
+		"gh pr -R o/r merge 20 PIN":                                                {pr},
+		"gh pr --repo=o/r merge 20 PIN":                                            {pr},
+		`gh pr merge 20 -R o/r PIN --subject "A-1: a; b && c | d"`:                 {pr},
+		`gh pr merge 20 -R o/r -sd PIN --body 'it is "ready"' `:                    {pr},
+		"echo merge && gh pr merge 20 -R o/r PIN":                                  {pr},
+		"gh pr merge 20 -R o/r PIN && gh pr merge 21 -R a/b PIN":                   {pr, other},
+		"gh pr merge 20 -R o/r PIN; gh api -X PUT repos/a/b/pulls/21/merge -f SHA": {pr, other},
+		"gh pr checks 20 --watch\ngh pr merge 20 -R o/r PIN":                       {pr},
+		"gh pr merge 20 \\\n  -R o/r PIN":                                          {pr},
+		"(gh pr merge 20 -R o/r PIN)":                                              {pr},
+		"echo $(gh pr merge 20 -R o/r PIN)":                                        {pr},
+		"# don't wait\ngh pr merge 20 -R o/r PIN 2>&1 | tail":                      {pr},
 	} {
-		if got, err := merges(command); err != nil || !slices.Equal(got, want) {
+		if got, err := merges(pin(command)); err != nil || !slices.Equal(got, want) {
 			t.Errorf("%s: got %v, %v", command, got, err)
 		}
 	}
 
 	for _, command := range []string{
-		"gh pr merge 20 -R o/r --auto", "gh pr merge 20 -R", "gh pr merge --squash -R o/r",
-		"gh pr merge a-branch -R o/r", "cd /x && gh pr merge", "gh pr merge 20", "gh pr merge $N -R o/r",
-		"GH_REPO=a/b gh pr merge 20", "gh pr merge 20 -R $REPO",
+		"gh pr merge 20 -R o/r PIN --auto", "gh pr merge 20 PIN -R", "gh pr merge --squash -R o/r PIN",
+		"gh pr merge a-branch -R o/r PIN", "cd /x && gh pr merge", "gh pr merge 20 PIN", "gh pr merge $N -R o/r PIN",
+		"GH_REPO=a/b gh pr merge 20 PIN", "gh pr merge 20 -R $REPO PIN", "gh pr merge -st 19 20 -R o/r PIN",
+		"git push && gh pr merge 20 -R o/r", "gh pr merge 20 -R o/r --match-head-commit $(git rev-parse HEAD)",
+		"gh api -X PUT repos/o/r/pulls/20/merge", "gh api -X PUT repos/o/r/pulls/20/merge -f sha=$SHA",
 		"gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
 		"gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'",
-		"gh api -X PUT repos/{owner}/{repo}/pulls/20/merge",
-		"gh api -X PUT repos/o/r/pulls/$(cat n)/merge",
-		"gh api -X PUT repos/o/r/pulls/20/merge; gh api -X PUT repos/o/r/pulls/$N/merge",
-		`gh pr merge 20 -R o/r --body "unclosed`,
-		`sh -c "gh pr merge 20 -R o/r"`,
-		`gh pr merge 20 -R o/r; sh -c "gh pr merge 21 -R o/r"`,
-		`gh pr merge 20 -R o/r --body "$(gh pr merge 21 -R o/r)"`,
+		"gh api repos/o/r/merges -f base=main -f head=b",
+		"gh api -X PUT repos/{owner}/{repo}/pulls/20/merge -f SHA",
+		"gh api -X PUT repos/o/r/pulls/$(cat n)/merge -f SHA",
+		"PR=repos/o/r/pulls/20\ngh api $PR\ngh api -X PUT $PR/merge -f SHA",
+		`URL=$(gh api 'repos/o/r/pulls?head=o:b' --jq '.[0].url'); gh api -X PUT "$URL/merge" -f SHA`,
+		"gh api -X PUT repos/o/r/pulls/20/merge -f SHA; gh api -X PUT repos/o/r/pulls/$N/merge -f SHA",
+		"curl -X PUT https://api.github.com/repos/o/r/pulls/20/merge",
+		`sh -c "gh api -X PUT repos/o/r/pulls/20/merge -f SHA"`,
+		`gh pr merge 20 -R o/r PIN --body "unclosed`,
+		`sh -c "gh pr merge 20 -R o/r PIN"`,
+		`gh pr merge 20 -R o/r PIN; sh -c "gh pr merge 21 -R o/r PIN"`,
+		`gh pr merge 20 -R o/r PIN --body "$(gh pr merge 21 -R o/r PIN)"`,
 	} {
-		if got, err := merges(command); err == nil {
+		if got, err := merges(pin(command)); err == nil {
 			t.Errorf("allowed %s as %v", command, got)
 		}
 	}
@@ -129,9 +144,12 @@ func TestMergeable(t *testing.T) {
 			}
 			return nil, fmt.Errorf("unexpected path %s", path)
 		}
-		err := mergeable(get, pullRequest{"o/r", "7"})
+		err := mergeable(get, pullRequest{"o/r", "7", "abc"})
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: expected %q, got %v", name, c.want, err)
+		}
+		if mergeable(get, pullRequest{"o/r", "7", "old"}) == nil {
+			t.Errorf("%s: allowed a commit that is not the head", name)
 		}
 	}
 }
