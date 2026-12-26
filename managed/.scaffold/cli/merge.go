@@ -26,12 +26,13 @@ const (
 
 var (
 	mergePath = regexp.MustCompile(`^(?:https://api\.github\.com)?/?repos/([\w.-]+/[\w.-]+)/pulls/(\d+)/merge$`)
-	// In text that calls the API, every path ending in /merge must be a merge we parsed.
+	// Every merge in the raw text must be one we parsed. This finds merges in
+	// quotes, comments we misread and paths built from variables.
+	prMerge  = regexp.MustCompile(`\bpr\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*merge\b`)
 	callsAPI = regexp.MustCompile(`(?s)\bgh\b.*\bapi\b|pulls/`)
-	apiPath  = regexp.MustCompile(`/merge(?:$|[^\w.-])`)
-	// These skip the pull request, or merge later when its head may have moved.
-	unsafeMerge = regexp.MustCompile(`mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|/auto_merge\b|repos/\S+/merges\b`)
-	prMerge     = regexp.MustCompile(`\bpr\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*merge\b`)
+	apiPath  = regexp.MustCompile(`/merges?(?:$|[^\w.-])`)
+	// These merge later, when the head may have moved, or hide the pull request.
+	unsafeMerge = regexp.MustCompile(`mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|/auto_merge\b`)
 	maybeMerge  = regexp.MustCompile(`(?s)\b(?:gh|pr|pulls)\b.*merge`)
 	prURL       = regexp.MustCompile(`^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$`)
 	repoName    = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
@@ -87,28 +88,21 @@ func merges(command string) ([]pullRequest, error) {
 		return nil, nil
 	}
 	var found []pullRequest
-	apiMerges := 0
+	parsed := map[string]int{}
 	for _, words := range commands {
 		pr, kind, err := ghMerge(words)
 		if err != nil {
 			return nil, err
 		}
-		prMerges := 0
-		switch kind {
-		case "api":
-			apiMerges++
-		case "pr":
-			prMerges++
-		}
 		if kind != "" {
+			parsed[kind]++
 			found = append(found, pr)
 		}
-		// Catches merges inside quotes, such as sh -c "gh pr merge 1".
-		if len(prMerge.FindAllString(strings.Join(words, " "), -1)) > prMerges {
-			return nil, errors.New("run the merge as a plain command, as " + prForm + hint)
-		}
 	}
-	if callsAPI.MatchString(command) && len(apiPath.FindAllString(command, -1)) > apiMerges {
+	if len(prMerge.FindAllString(command, -1)) > parsed["pr"] {
+		return nil, errors.New("run the merge as a plain command, as " + prForm + hint)
+	}
+	if callsAPI.MatchString(command) && len(apiPath.FindAllString(command, -1)) > parsed["api"] {
 		return nil, errors.New("write the merge literally, as " + apiForm + hint)
 	}
 	return found, nil
@@ -186,7 +180,7 @@ func apiMerge(words []string) (pr pullRequest, kind string, err error) {
 		}
 	}
 	if kind != "" && (pr.number == "" || !fullSHA.MatchString(pr.sha)) {
-		return pr, kind, errors.New("write the merge literally, as " + apiForm)
+		return pr, kind, errors.New("write the merge literally, as " + apiForm + hint)
 	}
 	return pr, kind, nil
 }
