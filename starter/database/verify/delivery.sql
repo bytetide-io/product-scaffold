@@ -1,8 +1,7 @@
 BEGIN;
-SET LOCAL ROLE app_dispatcher;
-SELECT api.delivery_metrics();
-SELECT 1 / has_function_privilege('api.claim_delivery()', 'execute')::int;
-SELECT 1 / has_function_privilege('api.finish_delivery(uuid,uuid,integer)', 'execute')::int;
-SET LOCAL ROLE app_member;
-SELECT 1 / has_function_privilege('api.review(uuid,text,uuid)', 'execute')::int;
+-- Migrations cannot become API roles, so ask for each role's privileges by name.
+SELECT 1 / has_function_privilege('app_dispatcher', 'api.delivery_metrics()', 'execute')::int;
+SELECT 1 / has_function_privilege('app_dispatcher', 'api.claim_delivery()', 'execute')::int;
+SELECT 1 / has_function_privilege('app_dispatcher', 'api.finish_delivery(uuid,uuid,integer)', 'execute')::int;
+SELECT 1 / has_function_privilege('app_member', 'api.review(uuid,text,uuid)', 'execute')::int;
 ROLLBACK;

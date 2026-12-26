@@ -7,6 +7,8 @@ project=$(basename "$tmp" | tr '[:upper:]' '[:lower:]')
 rmdir "$tmp"
 compose() { docker compose --env-file .scaffold/images.env -p "$project" "$@"; }
 trap 'compose down --volumes' EXIT
+# Migrations run as the deploying role, which is not a superuser.
+migrate() { compose exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U app_migrator -d starter "$@"; }
 sql() { compose exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d starter "$@"; }
 make db-deploy COMPOSE_PROJECT_NAME="$project"
 sql -c "UPDATE app.approval SET title = 'must survive' WHERE NOT public_sample"
@@ -38,6 +40,21 @@ for failure in 'application tables' 'application functions' 'API callers cannot'
   if ! echo "$report" | grep -q "^not ok .* - $failure"; then
     echo "$report" >&2
     echo "Missing guardrail failure for $failure" >&2
+    exit 1
+  fi
+done
+
+# Exempting the migration role must not let an API caller become it.
+for role in api_authenticator app_member; do
+  report=$(sql <<SQL
+GRANT app_migrator TO $role;
+\\i /guardrails.sql
+REVOKE app_migrator FROM $role;
+SQL
+)
+  if ! echo "$report" | grep -q "^# .*($role)"; then
+    echo "$report" >&2
+    echo "Expected the guardrails to refuse $role as a migrator" >&2
     exit 1
   fi
 done
@@ -74,8 +91,8 @@ make scaffold-check
   node "$root/tools/charts.cjs" generate
   node "$root/tools/charts.cjs" check
   cd "$root"
-  sql < "$sandbox/database/deploy/chart_approval_2_0_0.sql"
-  sql < "$sandbox/database/verify/chart_approval_2_0_0.sql"
+  migrate < "$sandbox/database/deploy/chart_approval_2_0_0.sql"
+  migrate < "$sandbox/database/verify/chart_approval_2_0_0.sql"
   sql <<'SQL'
 BEGIN;
 SET LOCAL ROLE app_owner;
@@ -93,7 +110,7 @@ SQL
   sql <<'SQL'
 SELECT id FROM fsm.start_machine_with_latest_statechart('approval');
 SQL
-  if report=$(sql < "$revert" 2>&1) || ! echo "$report" | grep -q 'cannot revert chart with live machines'; then
+  if report=$(migrate < "$revert" 2>&1) || ! echo "$report" | grep -q 'cannot revert chart with live machines'; then
     echo "Expected rollback to refuse a live machine. $report" >&2
     exit 1
   fi
@@ -105,7 +122,7 @@ WITH removed AS (
 )
 SELECT 1 / (count(*) = 1)::int FROM removed;
 SQL
-  sql < "$revert"
+  migrate < "$revert"
 )
 
 # Check the actual CLI with a failed job in this disposable project.

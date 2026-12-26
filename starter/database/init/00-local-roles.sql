@@ -15,3 +15,8 @@ CREATE ROLE app_dispatcher_command NOLOGIN;
 -- Local Unix socket only. Never grant to api_authenticator.
 CREATE ROLE app_observer LOGIN;
 ALTER ROLE app_observer SET default_transaction_read_only = on;
+-- Sqitch deploys as this role. Managed PostgreSQL gives migrations no superuser,
+-- so a missing grant or policy must fail here first. Tests still use postgres.
+CREATE ROLE app_migrator LOGIN PASSWORD 'local-migrator-only';
+GRANT app_owner, app_member_command, app_dispatcher_command TO app_migrator;
+ALTER DATABASE starter OWNER TO app_migrator;

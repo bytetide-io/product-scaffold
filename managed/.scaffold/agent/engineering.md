@@ -32,6 +32,10 @@
   its own commands can write it and tests cover the refused changes. Keep network side effects out of SQL
   transactions. Store outbox entries in the transaction and dispatch after
   commit. Use request keys for retryable events and money movement.
+- Deploy migrations as a role that is not a superuser, as managed PostgreSQL
+  does. Fix a permission error with the narrowest grant, never by deploying
+  as postgres. Check another role's access in a verify script by name, for
+  example with has_function_privilege, instead of becoming that role.
 - Add each database change as a deploy, revert, and verify script. Keep merged
   migrations immutable. Make schema changes compatible with the running
   application before deploying new code.
