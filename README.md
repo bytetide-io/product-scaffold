@@ -310,9 +310,11 @@ Tests still sign in as `postgres`.
    down --volumes`, which deletes local data. Objects that `postgres` deployed
    keep that owner, and `app_migrator` cannot change them.
 3. Run `make db-roundtrip` and fix what it reports in changes you have not
-   deployed yet. For a deployed change, provision the role on the shared
-   database first and move ownership with a reviewed one-time script.
-4. Run `make access` and review the new owner and membership lines.
+   deployed yet. A project created from `main` between v0.1.1 and this change
+   also needs the new `authorization` deploy script. For a deployed change,
+   provision the role on the shared database first and move ownership with a
+   reviewed one-time script.
+4. Run `make db-deploy access` and review the new owner and membership lines.
 
 ### Workflow diagnostics upgrade
 

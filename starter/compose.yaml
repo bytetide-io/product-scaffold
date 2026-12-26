@@ -19,8 +19,6 @@ services:
     profiles: [tools]
     working_dir: /repo
     entrypoint: [sqitch]
-    environment:
-      PGPASSWORD: local-postgres-only
     volumes:
       - ./database:/repo:ro
   api:

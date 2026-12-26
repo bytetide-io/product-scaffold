@@ -9,7 +9,7 @@ CREATE ROLE app_dispatcher NOLOGIN;
 CREATE ROLE app_member NOLOGIN;
 GRANT app_dispatcher, app_member TO api_authenticator;
 -- These own API commands, so row-level security also applies inside them.
--- Never grant them to api_authenticator or to any login role.
+-- Never grant them to api_authenticator or any login except app_migrator below.
 CREATE ROLE app_member_command NOLOGIN;
 CREATE ROLE app_dispatcher_command NOLOGIN;
 -- Local Unix socket only. Never grant to api_authenticator.

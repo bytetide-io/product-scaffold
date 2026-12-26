@@ -59,6 +59,28 @@ SQL
   fi
 done
 
+# Nor may a role PostgREST can become pass by owning the database, even one
+# that has nothing to do with the API owner.
+report=$(sql <<'SQL'
+CREATE ROLE rogue NOLOGIN BYPASSRLS;
+GRANT USAGE ON SCHEMA api TO rogue;
+GRANT UPDATE ON app.approval TO rogue;
+GRANT rogue TO api_authenticator;
+ALTER DATABASE starter OWNER TO rogue;
+\i /guardrails.sql
+ALTER DATABASE starter OWNER TO app_migrator;
+DROP OWNED BY rogue;
+DROP ROLE rogue;
+SQL
+)
+for finding in '(rogue)' '(rogue,app.approval)'; do
+  if ! echo "$report" | grep -qF "$finding"; then
+    echo "$report" >&2
+    echo "Expected the guardrails to report $finding" >&2
+    exit 1
+  fi
+done
+
 # The same changes must show up as a reviewable permission difference.
 if report=$(make access-check COMPOSE_PROJECT_NAME="$project" 2>&1) ||
   ! echo "$report" | grep -q '^+function api.unrestricted(): runs as app_owner'; then
