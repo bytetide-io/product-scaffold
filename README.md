@@ -138,29 +138,31 @@ teams can review and adopt it on their own schedule.
 
 ## Create a project
 
-Replace `<release-tag>` with a published tag from `git tag --list`. Each tag
-installs its own files. Tags through v0.1.1 still include Python tooling.
-The CLI reads tags from `SCAFFOLD_SOURCE` or the current directory if unset.
-
-Build the CLI from this checkout with Git and Go 1.26+ on macOS or Linux.
-The generated app also needs Docker Compose v2, GNU Make, Node 22.12+ with
-npm. Terraform is needed for infrastructure validation.
+From the folder that holds your projects, on macOS or Linux with Git and Go 1.26+:
 
 ```sh
-export SCAFFOLD_SOURCE="$PWD"
-go -C managed/.scaffold/cli build -o "$SCAFFOLD_SOURCE/scaffold" .
-"$SCAFFOLD_SOURCE/scaffold" new ../my-product <release-tag>
-cd ../my-product
+curl -fsSL https://raw.githubusercontent.com/bytetide-io/product-scaffold/main/new.sh | sh -s -- my-product "a booking system for climbing gyms"
+```
+
+[new.sh](new.sh) installs the newest release in `my-product`, makes the first commit
+and opens Claude Code on `/new-project` with your idea. The idea is optional.
+Without Claude Code or a terminal, it prints the next steps instead. Set
+`SCAFFOLD_VERSION=v0.2.0` before `sh` to choose a release.
+
+The [planning skill](starter/.claude/skills/new-project/SKILL.md)
+works through the problem, rules, permissions, user experience and first slice with
+you, and holds back product code until you approve `docs/plan.md`.
+
+The generated app also needs Docker Compose v2, GNU Make, Node 22.12+ with
+npm. Terraform is needed for infrastructure validation. To run the sample:
+
+```sh
+cd my-product
 make setup
 make ci
 make up
 make web-dev
 ```
-
-Then plan the product before building it. Open Claude Code in the new project and run
-`/new-project` with your idea. The [planning skill](starter/.claude/skills/new-project/SKILL.md)
-works through the problem, rules, permissions, user experience and first slice with
-you, and holds back product code until you approve `docs/plan.md`.
 
 Vite prints the browser URL. The approvals page reads an anonymous sample
 through PostgREST. Run `make dev-session` in another terminal and open its link
@@ -171,7 +173,17 @@ For the Go HTTP service, run `make go-dev` in another terminal.
 
 ## Adopt in an existing project
 
-With the CLI built and `SCAFFOLD_SOURCE` pointing to its checkout, run from the existing project's root, on a regular Git branch:
+Adopting and updating use the CLI, built from a checkout of this repository with Go 1.26+:
+
+```sh
+export SCAFFOLD_SOURCE="$PWD"
+go -C managed/.scaffold/cli build -o "$SCAFFOLD_SOURCE/scaffold" .
+```
+
+The CLI reads tags from `SCAFFOLD_SOURCE` or the current directory if unset.
+Replace `<release-tag>` with a published tag from `git tag --list`. Each tag
+installs its own files. Tags through v0.1.1 still include Python tooling.
+Then run from the existing project's root, on a regular Git branch:
 
 ```sh
 "$SCAFFOLD_SOURCE/scaffold" adopt . <release-tag>
