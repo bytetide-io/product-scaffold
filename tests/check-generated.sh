@@ -115,6 +115,18 @@ cat "${TMPDIR:-/tmp}/$project.sql" > .scaffold/db/guardrails.sql
 rm "${TMPDIR:-/tmp}/$project.sql"
 make scaffold-check
 
+# The project's own hook must refuse an unclear merge and leave other commands alone.
+hook=$(node -p "require('./.claude/settings.json').hooks.PreToolUse.find(h => h.matcher === 'Bash').hooks[0].command")
+merge_hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | CLAUDE_PROJECT_DIR=$PWD sh -c "$hook"; }
+merge_hook 'git status'
+merge_hook 'git merge origin/main'
+status=0
+report=$(merge_hook 'gh pr merge 1' 2>&1) || status=$?
+if [ "$status" != 2 ] || ! echo "$report" | grep -q 'merge blocked'; then
+  echo "Expected the hook to block an unclear merge. $report" >&2
+  exit 1
+fi
+
 # Exercise the generator's non-legacy path against the actual vendored engine.
 # Keep temporary chart files outside the project's tracked chart directory.
 (

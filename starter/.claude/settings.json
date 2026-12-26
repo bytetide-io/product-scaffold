@@ -17,6 +17,16 @@
             "command": "go -C \"$CLAUDE_PROJECT_DIR/.scaffold/cli\" run . guard || exit 2"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "event=$(cat); ! printf '%s' \"$event\" | grep -Eiq 'merge|enqueue' || printf '%s' \"$event\" | go -C \"$CLAUDE_PROJECT_DIR/.scaffold/cli\" run . guard || exit 2",
+            "timeout": 180
+          }
+        ]
       }
     ]
   }

@@ -86,6 +86,13 @@ agent misses an instruction.
 - The Claude edit hook blocks edits to local `.env` files and migration scripts
   already on the main branch. Pull request CI independently checks that
   existing migrations and Sqitch plan entries stay intact.
+- The merge hook blocks `gh pr merge` and the `gh api` merge call unless every
+  check on the PR's head is green and the newest review comment naming that
+  commit passed. A merge must name that commit, so GitHub refuses it if the
+  head moves. A merge it cannot parse is blocked too. It guides agents. It does
+  not see merges made on GitHub, through other tools or hidden in variables and
+  files, and it trusts anyone who can comment on the PR. Keep the main branch
+  protected as well.
 - [Shared pgTAP checks](managed/.scaffold/db/guardrails.sql) inspect the
   database for missing row-level security, tables exposed through the API
   schema, and functions that anyone can execute. Privileged API commands must
@@ -225,7 +232,7 @@ From a generated project root, the built CLI supports these commands.
 - `scaffold test` runs `make ci` including the disposable database and API tests.
 - `scaffold verify` compares the shared files with `scaffold.lock`.
 - `scaffold verify BASE` also checks committed migrations, the Sqitch plan and the lock against a Git revision.
-- `scaffold guard` reads a Claude hook event from stdin and exits 2 for blocked edits.
+- `scaffold guard` reads a Claude hook event from stdin and exits 2 for blocked edits and merges.
 - `scaffold api-test` checks the public fixture and private table using `API_URL`.
 
 Use the full binary path above or put the binary on PATH. Generated projects
@@ -321,6 +328,20 @@ Tests still sign in as `postgres`.
    role with `ALTER FUNCTION ... OWNER TO`, in a new change once deployed.
 5. Run `make db-deploy access` and review the new owner and membership lines,
    including the `database: owner` line.
+
+### Upgrade to the merge guard
+
+The shared CLI now also checks merges. Existing products turn it on themselves.
+
+1. Copy the `Bash` hook, with its timeout, from `starter/.claude/settings.json`.
+2. Copy the marker instructions at the end of `starter/.claude/agents/stack-reviewer.md`
+   into your reviewer. Post its report as a comment on the PR.
+3. Sign in `gh` with read access to pull requests, checks and commit statuses.
+   The guard blocks when it cannot read them. It expects at least one passing
+   GitHub Actions check.
+4. Ask your agent to run `gh pr merge 1` and verify that it is blocked.
+   Merges must name the repository and commit, as
+   `gh pr merge NUMBER -R OWNER/REPO --match-head-commit FULL_SHA`.
 
 ### Workflow diagnostics upgrade
 

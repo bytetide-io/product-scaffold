@@ -135,11 +135,15 @@ func history(base string) error {
 func guard() error {
 	var event struct {
 		Input struct {
-			Path string `json:"file_path"`
+			Path    string `json:"file_path"`
+			Command string `json:"command"`
 		} `json:"tool_input"`
 	}
 	if err := json.NewDecoder(os.Stdin).Decode(&event); err != nil {
 		return err
+	}
+	if event.Input.Command != "" {
+		return guardMerge(event.Input.Command)
 	}
 	root := os.Getenv("CLAUDE_PROJECT_DIR")
 	if root == "" {
