@@ -341,7 +341,7 @@ The shared CLI now also checks merges. Existing products turn it on themselves.
    GitHub Actions check.
 4. Ask your agent to run `gh pr merge 1` and verify that it is blocked.
    Merges must name the repository and commit, as
-   `gh pr merge NUMBER -R OWNER/REPO --match-head-commit FULL_SHA`.
+   `gh pr merge NUMBER -R OWNER/REPO --squash --match-head-commit FULL_SHA`.
 
 ### Workflow diagnostics upgrade
 

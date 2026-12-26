@@ -20,7 +20,7 @@ type pullRequest struct{ repo, number, sha string }
 
 const (
 	apiForm = "gh api -X PUT repos/OWNER/REPO/pulls/NUMBER/merge -f sha=FULL_SHA"
-	prForm  = "gh pr merge NUMBER -R OWNER/REPO --match-head-commit FULL_SHA"
+	prForm  = "gh pr merge NUMBER -R OWNER/REPO --squash --match-head-commit FULL_SHA"
 	hint    = ". If the command only mentions a merge, put that text in a file with the Write tool"
 )
 

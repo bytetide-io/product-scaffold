@@ -59,8 +59,8 @@
   Have an independent reviewer inspect that commit before merging, and post
   its report with the marker line as a PR comment. The merge guard refuses a
   merge until every check on the head is green and that review passed. Merge
-  with `gh pr merge NUMBER -R OWNER/REPO --match-head-commit FULL_SHA`, naming
-  the reviewed commit. Never work around the guard. Review
+  with `gh pr merge NUMBER -R OWNER/REPO --squash --match-head-commit FULL_SHA`,
+  naming the reviewed commit. Never work around the guard. Review
   Terraform plans for deletion, replacement, or IAM changes before any apply.
 
 ## Improve the scaffold upstream
