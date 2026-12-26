@@ -115,6 +115,17 @@ cat "${TMPDIR:-/tmp}/$project.sql" > .scaffold/db/guardrails.sql
 rm "${TMPDIR:-/tmp}/$project.sql"
 make scaffold-check
 
+# A new product starts unplanned, and an unfinished plan is not approved.
+if report=$(make plan-check 2>&1) || ! echo "$report" | grep -q 'new-project skill'; then
+  echo "Expected a new project to ask for a plan. $report" >&2
+  exit 1
+fi
+if report=$(node tools/plan.cjs .claude/skills/new-project/plan-template.md 2>&1) ||
+  ! echo "$report" | grep -q 'TODO left in: Rules'; then
+  echo "Expected the plan check to refuse the empty template. $report" >&2
+  exit 1
+fi
+
 # The project's own hook must refuse an unclear merge and leave other commands alone.
 hook=$(node -p "require('./.claude/settings.json').hooks.PreToolUse.find(h => h.matcher === 'Bash').hooks[0].command")
 merge_hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | CLAUDE_PROJECT_DIR=$PWD sh -c "$hook"; }

@@ -5,6 +5,24 @@ and changes through commands. React calls PostgREST directly. Use Go only
 when the work must leave the database, for example to call a provider.
 See the [engineering rules](.scaffold/agent/engineering.md).
 
+## Plan the product first
+
+Open Claude Code in this directory and describe your idea:
+
+```
+/new-project a booking system for small climbing gyms
+```
+
+It interviews you, researches what it can and writes `docs/plan.md`: the problem,
+the rules PostgreSQL will enforce, who can do what, the user journey and the order
+of work. A fresh reviewer then tries to find what is missing, and you approve the
+result. `make plan-check` confirms that the plan is complete, that every rule belongs
+to a slice and that someone approved it. It cannot tell whether the plan is good, and
+CI does not run it. The method draws on
+[these books](.claude/skills/new-project/references/books.md).
+
+## Run the starter
+
 ```sh
 make setup
 make up
