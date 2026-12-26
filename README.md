@@ -243,9 +243,11 @@ use their own pinned Go source for hooks and CI without installing a binary.
 In the same PR as the first Go update, port the hook in
 `starter/.claude/settings.json`, the migration check in
 `starter/.github/workflows/ci.yml`, and the check and api-test targets in
-`starter/Makefile` from the selected tag. The update removes the old managed
-scripts. Retire `database/test_api.py` after moving any custom assertions
-to product tests. The built-in API check assumes the starter approval fixture.
+`starter/Makefile` from the selected tag. Copy the `/.local/` and
+`/.chart-preview/` lines of `starter/.gitignore` too, because `.local/` holds
+the local signing secret. The update removes the old managed scripts. Retire
+`database/test_api.py` after moving any custom assertions to product tests.
+The built-in API check assumes the starter approval fixture.
 Run `make ci` and verify that editing a tracked migration is blocked.
 
 ## Contribute
@@ -341,7 +343,7 @@ The shared CLI now also checks merges. Existing products turn it on themselves.
    GitHub Actions check.
 4. Ask your agent to run `gh pr merge 1` and verify that it is blocked.
    Merges must name the repository and commit, as
-   `gh pr merge NUMBER -R OWNER/REPO --match-head-commit FULL_SHA`.
+   `gh pr merge NUMBER -R OWNER/REPO --squash --match-head-commit FULL_SHA`.
 
 ### Workflow diagnostics upgrade
 

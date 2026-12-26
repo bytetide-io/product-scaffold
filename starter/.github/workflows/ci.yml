@@ -31,7 +31,10 @@ jobs:
         run: |
           # Use the checker from the base commit, so a PR cannot loosen its own check.
           mkdir "$RUNNER_TEMP/base"
-          git archive "$BASE" .scaffold/cli | tar -x -C "$RUNNER_TEMP/base"
+          source="$BASE"
+          # Only the first update from v0.1.1 or older has no checker in its base.
+          if [ -z "$(git ls-tree "$BASE" .scaffold/cli)" ]; then source=HEAD; fi
+          git archive "$source" .scaffold/cli | tar -x -C "$RUNNER_TEMP/base"
           go -C "$RUNNER_TEMP/base/.scaffold/cli" build -o "$RUNNER_TEMP/scaffold" .
           "$RUNNER_TEMP/scaffold" verify "$BASE"
       - run: make setup
