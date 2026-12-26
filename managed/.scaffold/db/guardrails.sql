@@ -45,14 +45,19 @@ SELECT is_empty($$
   )
 $$, 'application functions use explicit grants and privileged functions pin search_path');
 -- Inspect effective grants, including PUBLIC, group roles and column grants.
--- Include new client roles as soon as they receive USAGE on api.
+-- Include new client roles as soon as they receive USAGE on api. The database
+-- owner runs migrations and reaches everything by design, so it is no caller
+-- unless PostgREST's login can become it.
 CREATE TEMP VIEW api_callers AS
 SELECT r.oid, r.rolname, r.rolbypassrls, n.oid AS api_schema, n.nspowner AS api_owner
 FROM pg_roles r CROSS JOIN pg_namespace n
 WHERE n.nspname = 'api' AND (
   r.rolname IN ('api_authenticator', 'app_anon', 'app_reviewer')
   OR (has_schema_privilege(r.oid, n.oid, 'USAGE')
-    AND r.oid <> n.nspowner AND NOT r.rolsuper AND r.rolname !~ '^pg_')
+    AND r.oid <> n.nspowner AND NOT r.rolsuper AND r.rolname !~ '^pg_'
+    AND NOT (r.oid = (SELECT datdba FROM pg_database WHERE datname = current_database())
+      AND NOT EXISTS (SELECT FROM pg_roles a WHERE a.rolname = 'api_authenticator'
+        AND pg_has_role(a.oid, r.oid, 'MEMBER'))))
 );
 
 SELECT is_empty($$

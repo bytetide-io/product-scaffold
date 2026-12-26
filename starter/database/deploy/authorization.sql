@@ -91,10 +91,15 @@ CREATE POLICY attempt_command ON app.delivery_attempt TO app_dispatcher_command 
 GRANT SELECT, UPDATE ON app.delivery TO app_dispatcher_command;
 GRANT SELECT, INSERT, UPDATE ON app.delivery_attempt TO app_dispatcher_command;
 
-RESET ROLE;
 REVOKE USAGE ON SCHEMA api FROM app_reviewer;
+-- PostgreSQL lets a function change hands only if its new owner may create
+-- objects in the schema. Take that right away again before committing.
+GRANT CREATE ON SCHEMA api TO app_member_command, app_dispatcher_command;
+RESET ROLE;
 ALTER FUNCTION api.review(uuid, text, uuid) OWNER TO app_member_command;
 ALTER FUNCTION api.claim_delivery() OWNER TO app_dispatcher_command;
 ALTER FUNCTION api.finish_delivery(uuid, uuid, integer) OWNER TO app_dispatcher_command;
 ALTER FUNCTION api.delivery_metrics() OWNER TO app_dispatcher_command;
+SET LOCAL ROLE app_owner;
+REVOKE CREATE ON SCHEMA api FROM app_member_command, app_dispatcher_command;
 COMMIT;

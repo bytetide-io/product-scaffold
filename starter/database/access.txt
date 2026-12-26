@@ -13,6 +13,9 @@ function observability.queue_counters(): runs as app_owner, callable by app_obse
 member api_authenticator can become app_anon
 member api_authenticator can become app_dispatcher
 member api_authenticator can become app_member
+member app_migrator can become app_dispatcher_command
+member app_migrator can become app_member_command
+member app_migrator can become app_owner
 policy app.approval approval_assigned: allow SELECT to app_member, app_member_command using (id IN ( SELECT assignment.approval_id FROM app.assignment))
 policy app.approval approval_owner: allow ALL to app_owner using true
 policy app.approval approval_sample: allow SELECT to app_anon using public_sample
@@ -40,17 +43,17 @@ relation app.delivery: owner app_owner, RLS forced
 relation app.delivery_attempt: INSERT, SELECT, UPDATE to app_dispatcher_command
 relation app.delivery_attempt: owner app_owner, RLS forced
 relation fsm.state: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
-relation fsm.state: owner postgres, no RLS
+relation fsm.state: owner app_migrator, no RLS
 relation fsm.state_machine: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
-relation fsm.state_machine: owner postgres, no RLS
+relation fsm.state_machine: owner app_migrator, no RLS
 relation fsm.state_machine_event: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
-relation fsm.state_machine_event: owner postgres, no RLS
+relation fsm.state_machine_event: owner app_migrator, no RLS
 relation fsm.state_machine_state: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
-relation fsm.state_machine_state: owner postgres, no RLS
+relation fsm.state_machine_state: owner app_migrator, no RLS
 relation fsm.statechart: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
-relation fsm.statechart: owner postgres, no RLS
+relation fsm.statechart: owner app_migrator, no RLS
 relation fsm.transition: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
-relation fsm.transition: owner postgres, no RLS
+relation fsm.transition: owner app_migrator, no RLS
 relation observability.active_machines: SELECT to app_observer
 relation observability.active_machines: owner app_owner, runs as owner
 relation observability.deliveries: SELECT to app_observer
@@ -71,6 +74,7 @@ role app_dispatcher
 role app_dispatcher_command
 role app_member
 role app_member_command
+role app_migrator login
 role app_observer login
 role app_owner
 role app_reviewer

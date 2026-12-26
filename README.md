@@ -296,6 +296,26 @@ it as part of the upgrade PR.
    `make access` and review the first `database/access.txt` line by line.
 4. Restore any edited shared files, or record them with `--keep`.
 
+### Upgrade to migrations without superuser rights
+
+Managed PostgreSQL, such as Cloud SQL, gives migrations no superuser. The local
+stack and CI now deploy as `app_migrator`, so a missing grant fails there first.
+Tests still sign in as `postgres`.
+
+1. Provision `app_migrator` as a login that owns the database and is a member of
+   `app_owner` and every command role. Never grant it to api_authenticator.
+   Copy the statements from the starter's init script, and point the target in
+   `database/sqitch.conf` at it.
+2. Recreate local volumes with `docker compose --env-file .scaffold/images.env
+   down --volumes`, which deletes local data. Objects that `postgres` deployed
+   keep that owner, and `app_migrator` cannot change them.
+3. Run `make db-roundtrip` and fix what it reports in changes you have not
+   deployed yet. A project created from `main` between v0.1.1 and this change
+   also needs the new `authorization` deploy script. For a deployed change,
+   provision the role on the shared database first and move ownership with a
+   reviewed one-time script.
+4. Run `make db-deploy access` and review the new owner and membership lines.
+
 ### Workflow diagnostics upgrade
 
 [Read-only JSON commands](starter/README.md#diagnose-a-workflow) use the
