@@ -157,6 +157,11 @@ make up
 make web-dev
 ```
 
+Then plan the product before building it. Open Claude Code in the new project and run
+`/new-project` with your idea. The [planning skill](starter/.claude/skills/new-project/SKILL.md)
+works through the problem, rules, permissions, user experience and first slice with
+you, and holds back product code until you approve `docs/plan.md`.
+
 Vite prints the browser URL. The approvals page reads an anonymous sample
 through PostgREST. Run `make dev-session` in another terminal and open its link
 to sign in as a sample reviewer with an approval to decide. Both `make ci` and `make db-roundtrip`
@@ -344,6 +349,13 @@ The shared CLI now also checks merges. Existing products turn it on themselves.
 4. Ask your agent to run `gh pr merge 1` and verify that it is blocked.
    Merges must name the repository and commit, as
    `gh pr merge NUMBER -R OWNER/REPO --squash --match-head-commit FULL_SHA`.
+
+### Add the planning skill
+
+Copy `starter/.claude/skills/new-project/`, `starter/tools/plan.cjs` and
+`starter/tools/plan.test.cjs`, with the `plan-check` target and the test line in
+`check` from the starter Makefile. Existing products can use it to plan a large
+new area. Leave the "not been planned yet" text out of their `CLAUDE.md`.
 
 ### Workflow diagnostics upgrade
 

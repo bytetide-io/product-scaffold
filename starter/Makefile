@@ -6,15 +6,20 @@ SQITCH := $(COMPOSE) run --rm -T sqitch
 GO := go
 NPM := npm --prefix web
 
-.PHONY: setup check up down db-deploy db-test db-roundtrip api-test web-dev go-dev tf-check
+.PHONY: setup check plan-check up down db-deploy db-test db-roundtrip api-test web-dev go-dev tf-check
 
 setup:
 	$(NPM) ci
 
 check: charts-check
+	node --test tools/plan.test.cjs
 	cd .scaffold/cli && test -z "$$(gofmt -l .)" && $(GO) vet ./... && $(GO) test ./...
 	cd go && test -z "$$(gofmt -l cmd)" && $(GO) vet ./... && $(GO) test -race ./...
 	$(NPM) run build
+
+# Is docs/plan.md complete and approved? See the new-project skill.
+plan-check:
+	node tools/plan.cjs
 
 # Local sign in only. Production tokens come from your identity provider.
 JWT_FILE := .local/jwt-secret
