@@ -95,8 +95,8 @@ agent misses an instruction.
   New product schemas are discovered automatically. The RLS and function checks
   exclude PostgreSQL internals, extension members, Sqitch and the statechart
   engine. Keep product objects in their own schemas.
-- [database/access.txt](starter/database/access.txt) records every role, grant,
-  policy and callable function. CI fails when the database differs, so a new
+- [database/access.txt](starter/database/access.txt) records the database
+  owner and every role, grant, policy and callable function. CI fails when the database differs, so a new
   way to reach data always appears as a line in the PR. Row-level security
   and this record cover different mistakes. A person still has to judge
   whether a recorded permission is right.
@@ -311,10 +311,16 @@ Tests still sign in as `postgres`.
    keep that owner, and `app_migrator` cannot change them.
 3. Run `make db-roundtrip` and fix what it reports in changes you have not
    deployed yet. A project created from `main` between v0.1.1 and this change
-   also needs the new `authorization` deploy script. For a deployed change,
+   also needs the new `authorization` deploy script and the new verify scripts
+   of `delivery`, `authorization` and `observability`. For a deployed change,
    provision the role on the shared database first and move ownership with a
    reviewed one-time script.
-4. Run `make db-deploy access` and review the new owner and membership lines.
+4. Sign in to migrations as the database owner itself. The guardrails refuse
+   any other role that can become it, whatever PostgREST's login is called,
+   and any SECURITY DEFINER function it owns. Move those to an application
+   role with `ALTER FUNCTION ... OWNER TO`, in a new change once deployed.
+5. Run `make db-deploy access` and review the new owner and membership lines,
+   including the `database: owner` line.
 
 ### Workflow diagnostics upgrade
 

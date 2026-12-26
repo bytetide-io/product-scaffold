@@ -46,30 +46,31 @@ SELECT is_empty($$
 $$, 'application functions use explicit grants and privileged functions pin search_path');
 -- Inspect effective grants, including PUBLIC, group roles and column grants.
 -- Include new client roles as soon as they receive USAGE on api. The database
--- owner runs migrations and reaches everything by design, so it is no caller
--- unless PostgREST's login can become it.
+-- owner runs migrations and reaches everything by design, so it is no caller.
+-- Any other role that can become it is one, because products name PostgREST's
+-- login differently. Migrations sign in as the owner itself.
 CREATE TEMP VIEW api_callers AS
-SELECT r.oid, r.rolname, r.rolbypassrls, n.oid AS api_schema, n.nspowner AS api_owner
+SELECT r.oid, r.rolname, r.rolbypassrls, n.oid AS api_schema, n.nspowner AS api_owner,
+  d.datdba AS database_owner
 FROM pg_roles r CROSS JOIN pg_namespace n
+JOIN pg_database d ON d.datname = current_database()
 WHERE n.nspname = 'api' AND (
   r.rolname IN ('api_authenticator', 'app_anon', 'app_reviewer')
-  OR (has_schema_privilege(r.oid, n.oid, 'USAGE')
-    AND r.oid <> n.nspowner AND NOT r.rolsuper AND r.rolname !~ '^pg_'
-    AND NOT (r.oid = (SELECT datdba FROM pg_database WHERE datname = current_database())
-      AND NOT EXISTS (SELECT FROM pg_roles a WHERE a.rolname = 'api_authenticator'
-        AND pg_has_role(a.oid, r.oid, 'MEMBER'))))
+  OR (r.oid NOT IN (n.nspowner, d.datdba) AND NOT r.rolsuper AND r.rolname !~ '^pg_'
+    AND (has_schema_privilege(r.oid, n.oid, 'USAGE') OR pg_has_role(r.oid, d.datdba, 'MEMBER')))
 );
 
 SELECT is_empty($$
   SELECT r.rolname FROM pg_temp.api_callers r
   WHERE r.rolbypassrls OR pg_has_role(r.oid, r.api_owner, 'SET')
+    OR pg_has_role(r.oid, r.database_owner, 'MEMBER')
     OR has_schema_privilege(r.oid, r.api_schema, 'CREATE')
     OR has_schema_privilege(r.oid, 'public', 'CREATE')
     OR EXISTS (
       SELECT FROM pg_temp.product_schemas n WHERE n.nspname NOT IN ('api','public')
         AND has_schema_privilege(r.oid, n.oid, 'USAGE, CREATE')
     )
-$$, 'API callers cannot bypass RLS, create API objects or access private schemas');
+$$, 'API callers cannot bypass RLS, become the database owner, create API objects or access private schemas');
 
 SELECT is_empty($$
   SELECT r.rolname, c.oid::regclass
@@ -80,6 +81,8 @@ $$, 'API callers write only through commands. Revoke table, column and view writ
 
 -- A SECURITY DEFINER command has the powers of its owner. Table owners usually
 -- have a policy for every row, so a command without a check would expose them all.
+-- A migration that forgets SET ROLE leaves its function with the database owner,
+-- which can become every application role.
 SELECT is_empty($$
   SELECT p.oid::regprocedure, o.rolname
   FROM pg_proc p JOIN pg_temp.product_schemas n ON n.oid = p.pronamespace
@@ -89,6 +92,7 @@ SELECT is_empty($$
       AND d.objid = p.oid AND d.deptype = 'e'
   ) AND (
     o.rolsuper OR o.rolbypassrls
+    OR pg_has_role(o.oid, (SELECT datdba FROM pg_database WHERE datname = current_database()), 'MEMBER')
     OR n.nspname = 'api' AND (
       EXISTS (
         SELECT FROM pg_class c JOIN pg_temp.product_schemas s ON s.oid = c.relnamespace
@@ -99,6 +103,6 @@ SELECT is_empty($$
       )
     )
   )
-$$, 'privileged API commands run as roles limited by row-level security');
+$$, 'privileged functions run as roles limited by row-level security, never as the migration role');
 SELECT * FROM finish();
 ROLLBACK;
