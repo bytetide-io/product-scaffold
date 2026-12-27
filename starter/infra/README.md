@@ -21,6 +21,9 @@ environment roots when you connect the full cloud stack.
 4. In staging, perform an assigned approval twice with one key. Check for one job,
    one provider effect, an attempt record and no stale lease. Verify that a different
    tenant is denied. Check the frontend and API error rates before enabling traffic.
-5. On failure, pause dispatch, preserve records and roll back the application image.
+5. Serve the web app over HTTPS with a Content-Security-Policy that allows scripts and
+   styles from its own origin only and connections to the API only. The token lives in
+   sessionStorage, so an injected script could read it. This policy is the second barrier.
+6. On failure, pause dispatch, preserve records and roll back the application image.
    Use forward SQL changes once assignments or deliveries exist. Reconcile ambiguous
    provider outcomes before resuming dispatch.

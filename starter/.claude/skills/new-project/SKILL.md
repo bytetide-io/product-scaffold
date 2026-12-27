@@ -74,6 +74,9 @@ every section either way. "Not applicable, because..." is a valid answer.
 - Calls the product makes because something changed, such as an email, are queued
   in the transaction and sent after commit by the Go worker. Plan for them
   arriving twice or never.
+- The frontend stack, folder structure and checks are
+  [already decided](../../../.scaffold/agent/frontend.md). Plan screens and
+  states, not libraries.
 - The scaffold brings no production hosting, sign-in or email sender. Say which of
   them slice 1 needs, who sets them up and what they cost.
 - Every table has row-level security, so decide early what separates one

@@ -34,11 +34,11 @@ PostgREST. To review one, run `make dev-session` and open the link it prints. It
 creates an approval, assigns it to a sample reviewer and signs a one-hour token
 with a secret kept in `.local/`. The page lists assigned approvals and offers
 only the events PostgreSQL allows. For production, replace `takeTokenFromUrl` in
-`web/src/session.ts` with your identity provider and remove the local tool. `make db-test` tests approved and refused events,
+`web/src/shared/session.ts` with your identity provider and remove the local tool. `make db-test` tests approved and refused events,
 idempotency, and anonymous permissions as actual database roles. Replace the
 sample with a forward migration once it has been deployed to a shared system.
 
-`make check` checks Go and builds the web app. `make ci` also starts the local
+`make check` checks Go and runs `make web-check`, which covers the frontend. `make ci` also starts the local
 stack, proves Sqitch reverts, runs pgTAP, and checks the HTTP API. It creates
 a disposable database and chooses a free API port. `make db-roundtrip` runs
 just the migration checks in its own disposable database. Both targets ignore
@@ -52,6 +52,19 @@ Use `API_PORT=3301` to run the API on a different port. Go runs separately via
 `scaffold.lock` pins the scaffold. App code, Sqitch migrations, and the files
 outside `.scaffold/` belong to this repository. Use the upstream scaffold
 updater on a branch and review its changes with the normal CI workflow.
+
+## Change the frontend
+
+The [frontend rules](.scaffold/agent/frontend.md) say where code goes and how screens
+read data, change it and are tested. `make web-check` enforces them with strict
+TypeScript, ESLint, checks on the stack and styles, a search for unused code, and browser
+tests at desktop and phone width. Each browser test also checks WCAG A and AA rules that
+a machine can judge. `make ci` adds one journey through the real API and database.
+
+`make setup` downloads the browser for these tests. Set `CHROMIUM_PATH` to use an
+installed Chrome or Chromium instead. The rules live in `.scaffold/web/`. Record an
+exception for one file, or a package outside the approved stack, in
+`web/exceptions.json` with the reason. A production build needs `VITE_API_URL`.
 
 ## Review an approval change
 
@@ -72,8 +85,10 @@ validation. Keep layout metadata out of the source file.
 
 After `make up`, use `make inspect` for commands, grants, transitions, jobs and tests.
 Use `make schema > /tmp/current.sql` to inspect the effective app and API schemas.
-Run `make contracts` after deploying changes to a view in `api`. Review its generated
-TypeScript selection and parser, including its non-null assumptions.
+Run `make contracts` after deploying changes to a view or command in `api`. Review the
+generated TypeScript in `web/src/shared/api/generated.ts`, including its non-null
+assumptions. Commands appear if app_anon or app_member may call them. List your own
+browser roles in `tools/contracts.sql`.
 
 ## Change who can access data
 

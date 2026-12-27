@@ -35,3 +35,13 @@ ci db-roundtrip:
 			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= api-test; \
 		fi; \
 	fi
+
+# The frontend rules come from this release. A product records exceptions in
+# web/exceptions.json. The steps run cheapest first.
+.PHONY: web-check
+web-check:
+	@cd web && node ../.scaffold/web/check.mjs
+	@cd web && npx --no-install tsc
+	@cd web && npx --no-install eslint --config ../.scaffold/web/eslint.config.mjs --max-warnings 0 .
+	@cd web && npx --no-install knip --config ../.scaffold/web/knip.json --no-progress --no-config-hints
+	@cd web && npx --no-install playwright test --project desktop --project phone

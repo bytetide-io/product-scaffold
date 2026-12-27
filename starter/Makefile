@@ -10,12 +10,13 @@ NPM := npm --prefix web
 
 setup:
 	$(NPM) ci
+	@test -n "$$CHROMIUM_PATH" || (cd web && npx --no-install playwright install --only-shell chromium)
 
 check: charts-check
 	node --test tools/plan.test.cjs
 	cd .scaffold/cli && test -z "$$(gofmt -l .)" && $(GO) vet ./... && $(GO) test ./...
 	cd go && test -z "$$(gofmt -l cmd)" && $(GO) vet ./... && $(GO) test -race ./...
-	$(NPM) run build
+	$(MAKE) web-check
 
 # Is docs/plan.md complete and approved? See the new-project skill.
 plan-check:
@@ -96,7 +97,9 @@ ci-approval-api-test:
 	$(MAKE_COMMAND) api-test; \
 	address=$$($(COMPOSE) port api 3000); \
 	fixture=$$($(PSQL) < tools/http-fixture.sql); \
-	API_URL="http://$$address" APPROVAL_FIXTURE="$$fixture" node tools/http-test.cjs
+	API_URL="http://$$address" APPROVAL_FIXTURE="$$fixture" node tools/http-test.cjs; \
+	session=$$(SESSION="$$($(PSQL) < tools/dev-session.sql)" WEB_URL= node tools/dev-session.cjs); \
+	cd web && VITE_API_URL="http://$$address" SESSION_HASH="$${session#Open }" npx --no-install playwright test --project journey
 
 inspect:
 	$(PSQL) < tools/inspect.sql

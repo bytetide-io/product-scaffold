@@ -1,4 +1,4 @@
-// Holds the reviewer's token for this tab. Replace takeTokenFromUrl with your
+// Holds the user's token for this tab. Replace takeTokenFromUrl with your
 // identity provider's sign in. PostgreSQL decides what the token may do.
 const key = "session-token";
 
@@ -10,4 +10,7 @@ export function takeTokenFromUrl(): void {
 }
 
 export const getToken = () => sessionStorage.getItem(key);
-export const signOut = () => sessionStorage.removeItem(key);
+
+export function signOut(): void {
+  sessionStorage.removeItem(key);
+}
