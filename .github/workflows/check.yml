@@ -37,3 +37,19 @@ jobs:
           make setup
           sh "$GITHUB_WORKSPACE/tests/check-generated.sh"
           make tf-check
+  new-on-macos:
+    runs-on: macos-latest
+    env:
+      SCAFFOLD_REPO: ${{ github.workspace }}
+      SCAFFOLD_VERSION: v0.0.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: starter/go/go.mod
+          cache: false
+      - run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.invalid
+          git tag v0.0.0
+          sh tests/check-new-terminal.sh

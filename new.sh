@@ -55,9 +55,11 @@ main() {
 
   prompt="/new-project${idea:+ $idea}"
   # Claude needs the terminal, because stdin is this script when it is piped to sh.
-  if command -v claude >/dev/null && [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+  # Reuse the terminal behind stdout. macOS cannot wait for input on /dev/tty.
+  if command -v claude >/dev/null && [ -t 1 ]; then
     echo 'Opening Claude Code to plan the product'
-    claude "$prompt" </dev/tty
+    claude "$prompt" <&1 ||
+      echo "If Claude Code did not open: cd \"$project\", run claude and type: $prompt" >&2
   else
     echo "To plan the product: cd \"$project\", run claude and type: $prompt"
   fi
