@@ -1,0 +1,6 @@
+{
+  "entry": ["src/app/main.tsx", "src/**/*.spec.ts", "test/**/*.spec.ts"],
+  "project": ["src/**/*.{ts,tsx}", "test/**/*.ts"],
+  "ignore": ["src/shared/api/generated.ts"],
+  "ignoreDependencies": ["sax", "eslint", "typescript-eslint", "eslint-plugin-.*", "@tanstack/eslint-plugin-query", "knip"]
+}

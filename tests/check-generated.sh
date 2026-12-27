@@ -2,6 +2,8 @@
 # Run from a freshly generated starter. Stand in for a developer's project
 # with a separate disposable stack so a regression cannot destroy local data.
 set -eu
+# Break each frontend rule once and expect the shared checks to refuse it.
+node "$(dirname "$0")/web-rules.mjs"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/scaffold-test-XXXXXXXXXXXX")
 project=$(basename "$tmp" | tr '[:upper:]' '[:lower:]')
 rmdir "$tmp"

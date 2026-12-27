@@ -10,3 +10,5 @@ dist/
 .DS_Store
 /.chart-preview/
 /.local/
+test-results/
+playwright-report/

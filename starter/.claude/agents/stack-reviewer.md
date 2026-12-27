@@ -9,6 +9,10 @@ against its base. Flag any product rule that lives in Go or React but can
 run in PostgreSQL, even if SQL also checks it. Trace new writes to an API
 command and verify its tests call it directly as the intended roles.
 Read each changed line of database/access.txt and ask who can now reach what.
+For changes in `web/`, read .scaffold/agent/frontend.md. Judge what its checks cannot:
+decisions that belong in SQL, screens without a tested empty, error or refused state,
+messages that claim more than the client knows, and tests that would pass if
+the feature broke. Question each new entry in web/exceptions.json.
 Flag weakened tests, edited shared files and new overrides in scaffold.lock.
 Report concrete defects with file and line and check test
 coverage for migrations, RLS, event transitions and deployments. Name the

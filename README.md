@@ -112,8 +112,14 @@ agent misses an instruction.
   Upgrades and `--keep` overrides produce a warning to confirm. A PR can still
   edit its own workflow file, so protect the main branch and require a code
   owner's review for `.github/`, `scaffold.lock` and `database/access.txt`.
+- [Frontend rules](managed/.scaffold/agent/frontend.md) load only when an agent works
+  in `web/`. `make web-check` enforces the approved stack, import directions between
+  features, generated API contracts, design tokens, translated text and strict types, and
+  runs browser tests with accessibility checks. Its messages say what to do instead.
+  Inline disable comments have no effect. Exceptions are lines in
+  `web/exceptions.json` that a reviewer sees.
 - `make ci` deploys, reverts and redeploys migrations in a disposable
-  environment, then exercises the database and HTTP API. Product teams add
+  environment, then exercises the database, the HTTP API and one browser journey. Product teams add
   tests for the business rules only they can define.
 
 ### When to add a guardrail
@@ -153,7 +159,7 @@ The [planning skill](starter/.claude/skills/new-project/SKILL.md)
 works through the problem, rules, permissions, user experience and first slice with
 you, and holds back product code until you approve `docs/plan.md`.
 
-The generated app also needs Docker Compose v2, GNU Make, Node 22.12+ with
+The generated app also needs Docker Compose v2, GNU Make, Node 22.13+ with
 npm. Terraform is needed for infrastructure validation. To run the sample:
 
 ```sh
@@ -361,6 +367,23 @@ The shared CLI now also checks merges. Existing products turn it on themselves.
 4. Ask your agent to run `gh pr merge 1` and verify that it is blocked.
    Merges must name the repository and commit, as
    `gh pr merge NUMBER -R OWNER/REPO --squash --match-head-commit FULL_SHA`.
+
+### Upgrade to the frontend checks
+
+The update adds `.scaffold/web/`, the frontend rules and a `web-check` target.
+Nothing runs until the product adopts them, so plan one PR for it.
+
+1. Copy the dev dependencies and `overrides` from `starter/web/package.json`, and
+   `tsconfig.json`, `eslint.config.js`, `exceptions.json`, `playwright.config.ts`,
+   `vite.config.ts`, `CLAUDE.md`, `AGENTS.md` and `test/` from `starter/web/`.
+   Copy the last two lines of `starter/.gitignore`.
+2. Copy `starter/tools/contracts.sql` and `contracts.cjs`, list your browser roles
+   and run `make contracts`. The output moved to `web/src/shared/api/generated.ts`
+   and now includes commands.
+3. Move the code into `src/app`, `src/features/<name>` and `src/shared`. Then work through
+   what `make web-check` reports. Use `web/exceptions.json` for files you will fix later.
+4. Port the `setup`, `check` and `ci-approval-api-test` targets from the starter Makefile.
+   Adapt `test/journey.spec.ts` to your main journey.
 
 ### Add the planning skill
 

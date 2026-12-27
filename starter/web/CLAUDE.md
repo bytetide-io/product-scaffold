@@ -1,0 +1,1 @@
+@../.scaffold/agent/frontend.md

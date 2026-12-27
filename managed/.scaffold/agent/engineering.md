@@ -48,7 +48,8 @@
   decides whether to retry. Never mirror rules in a handler or worker.
 - React collects input, calls PostgREST and renders results. Get permitted
   actions and derived values from SQL. The command must recheck permission
-  and current state even when the UI offered the action.
+  and current state even when the UI offered the action. Before working in
+  `web/`, read [the frontend rules](frontend.md). `make web-check` enforces them.
 - Derive diagnostics from existing workflow and delivery records. Keep operator
   views private. Log stable correlation IDs and timings, never payloads,
   credentials, request keys or lease tokens.
