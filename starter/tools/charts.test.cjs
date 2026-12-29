@@ -37,6 +37,14 @@ test('substates keep their parent and first state', () => {
   assert.deepEqual([...parents], [['review',null],['checking','review'],['signing','review'],['signed','review'],['approved',null],['withdrawn',null]])
   assert.deepEqual([...initials], ['review','checking'])
 })
+// Nothing leaves signing, so reaching last must not finish review.
+const early = nested.replace(/<state id="signing">[^]*?<\/state>/, `<state id="signing" initial="first">
+      <state id="first"><transition event="sign" target="last"/></state>
+      <final id="last"/>
+    </state>`)
+test('a finished substate with a transition out is accepted', () => {
+  parse(early.replace('<state id="first">','<transition event="done.state.signing" target="signed"/><state id="first">'))
+})
 for (const [name,bad,message] of [
   ['a transition out of the enclosing state', nested.replace('event="sign" target="signed"','event="sign" target="approved"'), /crosses a state boundary/],
   ['a transition into another state', nested.replace('event="withdraw" target="withdrawn"','event="withdraw" target="signing"'), /crosses a state boundary/],
@@ -45,6 +53,11 @@ for (const [name,bad,message] of [
   ['a chart that starts in a substate', nested.replace('initial="review"','initial="checking"'), /top level/],
   ['one event on two levels', nested.replace('event="pass"','event="withdraw"'), /accepted by both/],
   ['a done event nobody sends', nested.replace('<final id="signed"/>','<state id="signed"/>'), /never finishes/],
+  ['an event name SCXML reserves for finished states', nested.replace('event="pass"','event="done"'), /reserved in SCXML/],
+  ['an event name SCXML reserves for errors', nested.replace('event="pass"','event="error"'), /reserved in SCXML/],
+  ['a substate that would finish the outer state early', early, /signing has a final substate but no transition out/],
+  ['the same with the final two levels down', early.replace('<state id="first">','<state id="deep" initial="first"><state id="first">')
+    .replace('<final id="last"/>','<final id="last"/></state>').replace('initial="first">\n','initial="deep">\n'), /signing has a final substate/],
   ['another state\'s done event', nested.replace('event="pass"','event="done.state.review"'), /simple identifiers/],
 ]) test('reject ' + name, () => assert.throws(() => parse(bad), message))
 

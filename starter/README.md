@@ -112,7 +112,9 @@ and the review ends in `approved` once a substate reaches `signed`:
 
 A state with substates names the first one in `initial`. Transitions connect states with
 the same parent, so put an event that leaves the whole group on the group itself. An event
-name cannot repeat inside a state that already accepts it. The engine sends
+name cannot repeat inside a state that already accepts it, and cannot be `done` or `error`, which
+SCXML reserves. If a state reacts to `done.state.NAME`, each of its substates that can finish itself
+needs a transition out, because the engine would otherwise finish the outer state too early. The engine sends
 `done.state.NAME` itself, and commands must refuse it from callers. `app.approval.state` holds the
 innermost state. Copy `app.approval_machine_state`, `app.available_events` and the check in
 `app.transition_approval` for your own workflow. `database/test/substates.sql` shows the behavior to test.

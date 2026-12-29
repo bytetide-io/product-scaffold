@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(13);
+SELECT plan(14);
 -- A review has its own steps. Withdrawing works from every step.
 INSERT INTO fsm.statechart(name, version) VALUES ('approval', fsm.to_semver('99.0.0'));
 SELECT set_config('test.chart', id::text, true) FROM fsm.statechart
@@ -46,5 +46,8 @@ SELECT is((SELECT count(*) FROM fsm.state_machine_state s JOIN app.approval a ON
   WHERE a.title IN ('Finish', 'Withdraw') AND s.exited_at IS NULL), 2::bigint, 'leaving a state also leaves its substates');
 SELECT results_eq($$SELECT title, state FROM app.approval WHERE title IN ('Finish', 'Withdraw') ORDER BY title$$,
   $$VALUES ('Finish', 'approved'), ('Withdraw', 'withdrawn')$$, 'the stored state follows every step');
+SELECT results_eq($$SELECT a.title, count(d.id) FROM app.approval a LEFT JOIN app.delivery d ON d.approval_id = a.id
+  WHERE a.title IN ('Finish', 'Withdraw') GROUP BY a.title ORDER BY a.title$$,
+  $$VALUES ('Finish', 1::bigint), ('Withdraw', 0::bigint)$$, 'reaching approved queues one notification, whatever the last event was');
 SELECT * FROM finish();
 ROLLBACK;

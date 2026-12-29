@@ -68,4 +68,9 @@ BEGIN
   RETURN result;
 END;
 $$;
+
+DROP TRIGGER approval_delivery ON app.approval_receipt;
+CREATE TRIGGER approval_delivery AFTER INSERT ON app.approval_receipt
+FOR EACH ROW WHEN (NEW.event = 'approve' AND NEW.result_state = 'approved')
+EXECUTE FUNCTION app.enqueue_approval();
 COMMIT;

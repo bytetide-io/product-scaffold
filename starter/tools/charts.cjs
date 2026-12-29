@@ -45,6 +45,8 @@ function parse(xml) {
       const done = a.event === 'done.state.' + from
       if (done) check(Object.keys(a).length === 2 && 'target' in a, 'Expected only event and target')
       else fields('event','target')
+      // In SCXML these names also match done.state.NAME and the interpreter's own errors.
+      check(!['done','error'].includes(a.event), 'Event ' + a.event + ' is reserved in SCXML. Use a more specific name')
       check(!edges.some(e => e.from === from && e.event === a.event), 'Ambiguous transition')
       edges.push({from, ...a})
     } else reject()
@@ -63,13 +65,19 @@ function parse(xml) {
     check(children(id).length === 0 || first, 'State ' + id + ' has substates. Name the first one with initial')
     check(!first || (parents.get(first) === id && !states.get(first)), 'Initial state of ' + id + ' must be one of its own non-final substates')
   }
+  const within = (id, outer) => id !== null && (id === outer || within(parents.get(id), outer))
   for (const e of edges) {
     check(states.has(e.target), 'Missing target ' + e.target)
     // The engine leaves and enters whole levels, so both ends must share a parent.
     check(parents.get(e.from) === parents.get(e.target),
       'Transition ' + e.event + ' from ' + e.from + ' to ' + e.target + ' crosses a state boundary. Put it on the enclosing state')
-    if (e.event.startsWith('done.'))
+    if (e.event.startsWith('done.')) {
       check(children(e.from).some(id => states.get(id)), 'State ' + e.from + ' never finishes, because it has no final substate')
+      // The engine would finish the outer state together with a substate that nothing leaves.
+      for (const child of children(e.from))
+        check(edges.some(other => other.from === child) || ![...states].some(([id, final]) => final && id !== child && within(id, child)),
+          'State ' + child + ' has a final substate but no transition out, so ' + e.from + ' would finish too early. Add a transition to ' + child)
+    }
     for (let id = parents.get(e.from); id !== null; id = parents.get(id))
       check(!edges.some(other => other.from === id && other.event === e.event),
         'Event ' + e.event + ' is accepted by both ' + e.from + ' and the enclosing ' + id)
