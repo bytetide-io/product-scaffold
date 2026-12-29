@@ -53,6 +53,28 @@ Use `API_PORT=3301` to run the API on a different port. Go runs separately via
 outside `.scaffold/` belong to this repository. Use the upstream scaffold
 updater on a branch and review its changes with the normal CI workflow.
 
+## Explore the software
+
+Run `make explore` and open the link it prints. It starts the development database,
+deploys pending changes and shows two linked views, read from the database each time you
+load or reload the page:
+
+- **Database** draws tables, views and foreign keys. Choose one to see its columns, who
+  can reach it, which rows they get and which commands use it.
+- **Statecharts** draws every deployed version with the number of items in each state now,
+  plus charts that so far exist only as files. Choose one to see the commands that send
+  its events and the roles that may call them.
+
+Links marked *inferred* come from reading the text of a function, because PostgreSQL does
+not record them. Dynamic SQL and names without a schema are missed. Describe new
+tables, views and commands with `COMMENT ON` in their migration, and the page shows it.
+
+`make explore-json` prints the same information for scripts and agents, without
+starting or migrating the database. Both connect as the local superuser in a read-only transaction
+and output definitions and counts, never row contents. The page only answers on this
+computer. Set `EXPLORE_PORT` if 4400 is taken.
+Infrastructure is not shown, because Terraform describes only the gateway so far.
+
 ## Change the frontend
 
 The [frontend rules](.scaffold/agent/frontend.md) say where code goes and how screens

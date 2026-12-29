@@ -177,6 +177,9 @@ create their own disposable Compose project, even when you pass a project
 name to Make. `make down` stops your development stack.
 For the Go HTTP service, run `make go-dev` in another terminal.
 
+Run `make explore` to browse the tables, commands, permissions and statecharts
+of the running database. The [starter guide](starter/README.md#explore-the-software) explains the views.
+
 ## Adopt in an existing project
 
 Adopting and updating use the CLI, built from a checkout of this repository with Go 1.26+:

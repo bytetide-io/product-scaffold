@@ -1,0 +1,82 @@
+// Run from a generated project with Docker. Opens make explore on a real database and
+// follows the links a developer would. Pass the Compose project through the environment.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { get } from "node:http";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { once } from "node:events";
+import { pathToFileURL } from "node:url";
+
+const { link } = await import(pathToFileURL(path.resolve(".scaffold/explore/model.mjs")));
+
+// Links read from function text ignore comments and longer names.
+const fn = (name, definition, schema = "app") =>
+  ({ id: `${schema}.${name}()`, qualified: `${schema}.${name}`, schema, name, definition, uses: [], callable_by: [] });
+const small = link({
+  relations: ["app.item", "app.item_log"].map((id) => ({ id, uses: [], triggers: [], columns: [] })),
+  foreign_keys: [], charts: [],
+  functions: [fn("a", "SELECT 1 FROM app.item_log -- app.item\n/* app.b() */"), fn("b", "SELECT app.a()")],
+});
+assert.deepEqual(small.uses.map((u) => `${u.from} ${u.to} ${u.source}`), ["app.a() app.item_log inferred", "app.b() app.a() inferred"]);
+
+const json = execFileSync("make", ["-s", "explore-json"], { encoding: "utf8" });
+const data = JSON.parse(json);
+const chart = data.charts.find((c) => c.id === "approval@1.0.0");
+assert.deepEqual(chart.tables, ["app.approval"]);
+assert.deepEqual(chart.commands, ["api.review(p_id uuid, p_event text, p_request_key uuid)"]);
+assert.deepEqual(data.functions.find((f) => f.id === chart.commands[0]).callable_by, ["app_member"]);
+assert.ok(data.uses.some((u) => u.from === "api.my_approvals" && u.to === "app.approval" && u.source === "recorded"));
+assert.deepEqual(data.relations.filter((r) => ["app", "api"].includes(r.schema) && !r.description).map((r) => r.id), []);
+assert.doesNotMatch(json, /Review the project brief|Private approval fixture|must survive/, "Row contents must stay in the database");
+
+const port = 4471;
+const server = spawn("make", ["-s", "explore"], { env: { ...process.env, EXPLORE_PORT: port }, detached: true, stdio: ["ignore", "pipe", "inherit"] });
+let browser;
+try {
+  for await (const chunk of server.stdout) if (String(chunk).includes(`http://localhost:${port}`)) break;
+  const status = (host) => new Promise((resolve, reject) =>
+    get({ host: "127.0.0.1", port, path: "/data.json", headers: { host } }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject));
+  assert.equal(await status("attacker.example"), 403);
+
+  const require = createRequire(path.resolve("web/package.json"));
+  const { chromium } = require("@playwright/test");
+  const { AxeBuilder } = require("@axe-core/playwright");
+  browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 740 }]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    const problems = [];
+    page.on("console", (m) => { if (["error", "warning"].includes(m.type())) problems.push(m.text()); });
+    page.on("pageerror", (e) => problems.push(e.message));
+    const accessible = async () => assert.deepEqual((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes[0].html}`), []);
+    await page.goto(`http://localhost:${port}`);
+    const diagram = page.getByRole("region", { name: "Diagram" });
+    const details = page.getByRole("region", { name: "Details" });
+    await diagram.getByRole("link", { name: /^app\.approval id/ }).click();
+    await details.getByText("Something a reviewer must decide on").waitFor();
+    await accessible();
+    await details.getByRole("link", { name: "approval 1.0.0" }).click();
+    await diagram.getByRole("link", { name: /^pending start \d+ now/ }).waitFor();
+    await diagram.getByRole("link", { name: /^pending/ }).click();
+    await details.getByText("approve, then approved").waitFor();
+    await accessible();
+    await details.getByRole("link", { name: /^api\.review/ }).click();
+    await details.getByRole("heading", { name: /^api\.review/ }).waitFor();
+    await details.getByRole("link", { name: "app_member", exact: true }).click();
+    await details.getByRole("heading", { name: "app_member" }).waitFor();
+    await accessible();
+    await page.getByLabel("Search").fill("receipt");
+    await page.getByRole("link", { name: "app.approval_receipt", exact: true }).click();
+    await details.getByText("so a retry returns the first result").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "The page is wider than the screen");
+    assert.deepEqual(problems, []);
+    await context.close();
+  }
+} finally {
+  await browser?.close();
+  const stopped = once(server, "exit");
+  process.kill(-server.pid, "SIGINT");
+  await stopped;
+}
+console.log("The explorer shows the deployed database and statecharts");

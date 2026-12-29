@@ -1,0 +1,76 @@
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#1c2024, #e6e8eb);
+  --quiet: light-dark(#5b626b, #a3abb5);
+  --surface: light-dark(#ffffff, #16191d);
+  --raised: light-dark(#f5f6f8, #1f2429);
+  --border: light-dark(#c4c9d0, #414952);
+  --accent: light-dark(#1f5fbf, #8ab4f8);
+  --view: light-dark(#e8f0fc, #1d2c44);
+  --state: light-dark(#e7f4ec, #1b3326);
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 0.9375rem/1.5 system-ui, sans-serif; color: var(--text); background: var(--surface); }
+header { display: flex; align-items: center; gap: 1rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--border); }
+header nav { display: flex; gap: 0.25rem; flex: 1; }
+header nav a { white-space: nowrap; padding: 0.25rem 0.75rem; border-radius: 6px; text-decoration: none; }
+header nav a[aria-current] { background: var(--raised); font-weight: 600; }
+h1 { font-size: 1.0625rem; margin: 0; }
+h2 { font-size: 1.125rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+h3 { font-size: 0.9375rem; margin: 1.25rem 0 0.25rem; }
+a { color: var(--accent); overflow-wrap: anywhere; }
+button, input, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.625rem; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.quiet { color: var(--quiet); }
+.badge { font-size: 0.75rem; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: 999px; color: var(--quiet); white-space: nowrap; }
+#notice:not(:empty) { padding: 0.5rem 1rem; background: var(--raised); border-bottom: 1px solid var(--border); white-space: pre-wrap; }
+#layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 17rem minmax(0, 1fr) 25rem; }
+#index, #details { overflow: auto; padding: 1rem; }
+#index { border-right: 1px solid var(--border); }
+#index input { width: 100%; }
+#index h2 { font-size: 0.875rem; color: var(--quiet); margin-top: 1rem; }
+#index ul { list-style: none; margin: 0; padding: 0; font-size: 0.875rem; }
+#index li a { display: block; padding: 0.125rem 0.5rem; border-radius: 4px; text-decoration: none; }
+#index li a[aria-current] { background: var(--raised); font-weight: 600; }
+#details { border-left: 1px solid var(--border); }
+#details p { margin: 0.25rem 0; }
+#details ul { margin: 0; padding-left: 1.125rem; }
+#details details { margin-top: 1.25rem; }
+.scroll, pre { overflow: auto; }
+pre, code { font: 0.8125rem/1.5 ui-monospace, monospace; }
+pre { background: var(--raised); padding: 0.75rem; border-radius: 6px; }
+code { overflow-wrap: anywhere; }
+table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+th, td { text-align: left; vertical-align: top; padding: 0.25rem 0.5rem 0.25rem 0; border-bottom: 1px solid var(--border); }
+tbody th { font-weight: 500; }
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; }
+#tools fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0 0.75rem; }
+#tools legend { float: left; margin-right: 0.75rem; color: var(--quiet); }
+#tools label { display: inline-flex; align-items: center; gap: 0.25rem; }
+.zoom { margin-left: auto; display: flex; gap: 0.25rem; }
+#diagram { flex: 1; min-height: 0; overflow: auto; }
+svg { display: block; margin: auto; }
+svg text { font: 14px system-ui, sans-serif; fill: var(--quiet); }
+svg .title { font-weight: 600; fill: var(--text); }
+svg .event { fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 6px; }
+.box rect { fill: var(--raised); stroke: var(--border); }
+.box.view rect { fill: var(--view); }
+.box.state rect { fill: var(--state); }
+.box.final rect { stroke-width: 3; }
+.box:hover rect, .box:focus-visible rect { stroke: var(--accent); }
+.box[aria-current] rect { stroke: var(--accent); stroke-width: 3; }
+.arrow { fill: none; stroke: var(--quiet); }
+.arrow.reads { stroke-dasharray: 5 4; }
+.arrow.near { stroke: var(--accent); stroke-width: 2; }
+marker path { fill: var(--quiet); }
+@media (max-width: 60rem) {
+  body { height: auto; }
+  header { gap: 0.25rem; padding: 0.5rem; }
+  header nav a { padding: 0.25rem 0.5rem; }
+  #layout { display: flex; flex-direction: column; }
+  #index { max-height: 14rem; border: 0; border-bottom: 1px solid var(--border); }
+  #diagram { flex: none; height: 55vh; }
+  #details { border: 0; border-top: 1px solid var(--border); }
+}

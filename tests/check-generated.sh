@@ -23,6 +23,9 @@ for target in db-roundtrip ci; do
   fi
 done
 
+# The explorer must show this database and none of its rows.
+COMPOSE_PROJECT_NAME="$project" node "$(dirname "$0")/explore.mjs"
+
 # The included guardrails file rolls back its transaction. Deliberately break
 # five rules in schemas the scaffold has never seen, then check their TAP output.
 report=$(sql <<'SQL'
