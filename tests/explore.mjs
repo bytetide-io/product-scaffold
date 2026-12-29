@@ -2,6 +2,7 @@
 // follows the links a developer would. Pass the Compose project through the environment.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { rmSync, writeFileSync } from "node:fs";
 import { get } from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -30,6 +31,13 @@ assert.ok(data.uses.some((u) => u.from === "api.my_approvals" && u.to === "app.a
 assert.deepEqual(data.relations.filter((r) => ["app", "api"].includes(r.schema) && !r.description).map((r) => r.id), []);
 assert.doesNotMatch(json, /Review the project brief|Private approval fixture|must survive/, "Row contents must stay in the database");
 
+// A chart that is not deployed yet, with a step back and an event that changes nothing.
+const draft = "charts/order-1.0.0.scxml";
+writeFileSync(draft, `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="order" initial="draft">
+  <state id="draft"><transition event="edit" target="draft"/><transition event="submit" target="review"/></state>
+  <state id="review"><transition event="reject" target="draft"/><transition event="accept" target="paid"/></state>
+  <final id="paid"/>
+</scxml>`);
 const port = 4471;
 const server = spawn("make", ["-s", "explore"], { env: { ...process.env, EXPLORE_PORT: port }, detached: true, stdio: ["ignore", "pipe", "inherit"] });
 let browser;
@@ -69,11 +77,15 @@ try {
     await page.getByLabel("Search").fill("receipt");
     await page.getByRole("link", { name: "app.approval_receipt", exact: true }).click();
     await details.getByText("so a retry returns the first result").waitFor();
+    await page.goto(`http://localhost:${port}/#/chart/order%401.0.0`);
+    await diagram.getByRole("link", { name: "draft start ↻ edit" }).waitFor();
+    await details.getByText("not deployed", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "The page is wider than the screen");
     assert.deepEqual(problems, []);
     await context.close();
   }
 } finally {
+  rmSync(draft);
   await browser?.close();
   const stopped = once(server, "exit");
   process.kill(-server.pid, "SIGINT");

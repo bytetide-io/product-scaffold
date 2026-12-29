@@ -21,6 +21,9 @@ function width(text, bold) {
  * @param {{from: string, to: string, label?: string, kind: string}[]} arrows
  */
 export function draw(boxes, arrows, { label, selected, scale }) {
+  // An arrow back to its own box becomes a line in it, which stays readable with several.
+  boxes = boxes.map((box) => ({ ...box, lines: [...box.lines, ...arrows.filter((a) => a.from === box.id && a.to === box.id).map((a) => `↻ ${a.label ?? "points to itself"}`)] }));
+  arrows = arrows.filter((a) => a.from !== a.to);
   const graph = new dagre.graphlib.Graph({ multigraph: true });
   graph.setGraph({ rankdir: "LR", nodesep: 28, ranksep: 70, marginx: 16, marginy: 16 });
   for (const box of boxes) {
