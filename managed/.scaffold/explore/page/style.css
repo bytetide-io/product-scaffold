@@ -48,7 +48,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; }
 #tools fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0 0.75rem; }
 #tools legend { float: left; margin-right: 0.75rem; color: var(--quiet); }
-#tools label { display: inline-flex; align-items: center; gap: 0.25rem; }
+#tools label { display: inline-flex; align-items: center; gap: 0.25rem; min-width: 0; max-width: 100%; }
+#tools select { min-width: 0; }
 .zoom { margin-left: auto; display: flex; gap: 0.25rem; }
 #diagram { flex: 1; min-height: 0; overflow: auto; }
 svg { display: block; margin: auto; }
@@ -67,7 +68,7 @@ svg .event { fill: var(--text); paint-order: stroke; stroke: var(--surface); str
 marker path { fill: var(--quiet); }
 @media (max-width: 60rem) {
   body { height: auto; }
-  header { gap: 0.25rem; padding: 0.5rem; }
+  header { flex-wrap: wrap; gap: 0.25rem; padding: 0.5rem; }
   header nav a { padding: 0.25rem 0.5rem; }
   #layout { display: flex; flex-direction: column; }
   #index { max-height: 14rem; border: 0; border-bottom: 1px solid var(--border); }
