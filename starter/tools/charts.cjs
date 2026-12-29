@@ -65,7 +65,6 @@ function parse(xml) {
     check(children(id).length === 0 || first, 'State ' + id + ' has substates. Name the first one with initial')
     check(!first || (parents.get(first) === id && !states.get(first)), 'Initial state of ' + id + ' must be one of its own non-final substates')
   }
-  const within = (id, outer) => id !== null && (id === outer || within(parents.get(id), outer))
   for (const e of edges) {
     check(states.has(e.target), 'Missing target ' + e.target)
     // The engine leaves and enters whole levels, so both ends must share a parent.
@@ -75,8 +74,8 @@ function parse(xml) {
       check(children(e.from).some(id => states.get(id)), 'State ' + e.from + ' never finishes, because it has no final substate')
       // The engine would finish the outer state together with a substate that nothing leaves.
       for (const child of children(e.from))
-        check(edges.some(other => other.from === child) || ![...states].some(([id, final]) => final && id !== child && within(id, child)),
-          'State ' + child + ' has a final substate but no transition out, so ' + e.from + ' would finish too early. Add a transition to ' + child)
+        check(!starts.has(child) || edges.some(other => other.from === child),
+          'State ' + child + ' has substates but no transition out, so ' + e.from + ' could finish too early. Add a transition to ' + child)
     }
     for (let id = parents.get(e.from); id !== null; id = parents.get(id))
       check(!edges.some(other => other.from === id && other.event === e.event),
@@ -97,11 +96,8 @@ function generate(file, mode) {
   const nested = [...parents.values()].some(Boolean)
   const parentSQL = id => parents.get(id) ? "'" + parents.get(id) + "'" : 'NULL::text'
   // Flat charts keep the SQL they shipped with, because deployed migrations never change.
-  const row = id => "('" + id + "'," + initials.has(id) + ',' + states.get(id) + (nested ? ',' + parentSQL(id) : '') + ')'
-  const rows = [...states.keys()].map(row)
-  const depth = id => parents.get(id) ? 1 + depth(parents.get(id)) : 0
-  const levels = []
-  for (const id of states.keys()) (levels[depth(id)] ??= []).push(row(id))
+  const rows = [...states].map(([id, final]) =>
+    "('" + id + "'," + initials.has(id) + ',' + final + (nested ? ',' + parentSQL(id) : '') + ')')
   const links = edges.map(e => "('" + [e.from,e.event,e.target].join("','") + "')")
   const stateSQL = 'VALUES ' + rows.join(', ')
   const edgeSQL = links.length ? 'VALUES ' + links.join(', ') : 'SELECT NULL::text, NULL::text, NULL::text WHERE false'
@@ -144,11 +140,9 @@ function generate(file, mode) {
   if (!legacy) {
     emit('database/deploy/' + change + '.sql',header +
       "INSERT INTO fsm.statechart(name,version) VALUES ('" + name + "',fsm.to_semver('" + version + "'));\n" +
-      (nested
-        // Parents first, because the engine looks them up while inserting a substate.
-        ? levels.map(level => 'INSERT INTO fsm.state(statechart_id,id,name,is_initial,is_final,parent_id) SELECT ' + lookup +
-          ',s.id,s.id,s.i,s.f,s.p FROM (VALUES ' + level.join(', ') + ') s(id,i,f,p);\n').join('')
-        : 'INSERT INTO fsm.state(statechart_id,id,name,is_initial,is_final) SELECT ' + lookup + ',s.id,s.id,s.i,s.f FROM (' + stateSQL + ') s(id,i,f);\n') +
+      // A state always precedes its substates here, as the engine requires.
+      'INSERT INTO fsm.state(statechart_id,id,name,is_initial,is_final' + (nested ? ',parent_id' : '') + ') SELECT ' + lookup +
+      ',s.id,s.id,s.i,s.f' + (nested ? ',s.p' : '') + ' FROM (' + stateSQL + ') s(id,i,f' + (nested ? ',p' : '') + ');\n' +
       'INSERT INTO fsm.transition(statechart_id,source_state,event,target_state) SELECT ' + lookup + ',e.* FROM (' + edgeSQL + ') e;\nCOMMIT;\n',true)
     emit('database/revert/' + change + '.sql',header +
       '-- Block new machine references before checking for live machines.\n' +

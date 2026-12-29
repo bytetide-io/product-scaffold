@@ -55,9 +55,9 @@ for (const [name,bad,message] of [
   ['a done event nobody sends', nested.replace('<final id="signed"/>','<state id="signed"/>'), /never finishes/],
   ['an event name SCXML reserves for finished states', nested.replace('event="pass"','event="done"'), /reserved in SCXML/],
   ['an event name SCXML reserves for errors', nested.replace('event="pass"','event="error"'), /reserved in SCXML/],
-  ['a substate that would finish the outer state early', early, /signing has a final substate but no transition out/],
+  ['a substate that would finish the outer state early', early, /signing has substates but no transition out/],
   ['the same with the final two levels down', early.replace('<state id="first">','<state id="deep" initial="first"><state id="first">')
-    .replace('<final id="last"/>','<final id="last"/></state>').replace('initial="first">\n','initial="deep">\n'), /signing has a final substate/],
+    .replace('<final id="last"/>','<final id="last"/></state>').replace('initial="first">\n','initial="deep">\n'), /signing has substates/],
   ['another state\'s done event', nested.replace('event="pass"','event="done.state.review"'), /simple identifiers/],
 ]) test('reject ' + name, () => assert.throws(() => parse(bad), message))
 

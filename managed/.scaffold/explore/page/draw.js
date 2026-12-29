@@ -72,11 +72,11 @@ function place(boxes, arrows, parent) {
  * @param {{id: string, parent?: string, href: string, title: string, lines: string[], kind: string}[]} boxes
  * @param {{from: string, to: string, label?: string, kind: string}[]} arrows
  */
-export function draw(boxes, arrows, { label, selected, scale }) {
+export function draw(boxes, arrows, { label, selected }) {
   // An arrow back to its own box becomes a line in it, which stays readable with several.
   const own = (box) => arrows.filter((a) => a.from === box.id && a.to === box.id).map((a) => `↻ ${a.label ?? "points to itself"}`);
   const { width: total, height, ...placed } = place(boxes.map((box) => ({ ...box, parent: box.parent ?? null, lines: [...box.lines, ...own(box)] })), arrows, null);
-  const image = svg("svg", { viewBox: `0 0 ${total} ${height}`, width: total * scale, height: height * scale, role: "group", "aria-label": label });
+  const image = svg("svg", { viewBox: `0 0 ${total} ${height}`, role: "group", "aria-label": label });
   image.append(svg("defs", {}, svg("marker", {
     id: "tip", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 9, markerHeight: 9, markerUnits: "userSpaceOnUse", orient: "auto-start-reverse",
   }, svg("path", { d: "M0 0 10 5 0 10z" }))));

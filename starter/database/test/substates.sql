@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(14);
+SELECT plan(15);
 -- A review has its own steps. Withdrawing works from every step.
 INSERT INTO fsm.statechart(name, version) VALUES ('approval', fsm.to_semver('99.0.0'));
 SELECT set_config('test.chart', id::text, true) FROM fsm.statechart
@@ -27,7 +27,8 @@ SET LOCAL request.jwt.claims = '{"sub":"alex","tenant":"00000000-0000-0000-0000-
 SELECT results_eq($$SELECT events FROM api.my_approvals WHERE title = 'Finish'$$, $$VALUES (ARRAY['pass','withdraw'])$$,
   'an item offers its own events and those of the state around it, but no done event');
 SELECT throws_ok($$SELECT api.review(current_setting('test.finish')::uuid, 'done.state.review', gen_random_uuid())$$,
-  'PT409', 'transition refused', 'a caller cannot declare the review finished');
+  '23514', NULL, 'a caller cannot declare the review finished');
+SELECT is((SELECT state FROM api.my_approvals WHERE title = 'Finish'), 'checking', 'and the attempt changes nothing');
 SELECT throws_ok($$SELECT api.review(current_setting('test.finish')::uuid, 'sign', gen_random_uuid())$$,
   'PT409', 'transition refused', 'an event of another substate is refused');
 SELECT is(api.review(current_setting('test.finish')::uuid, 'pass', gen_random_uuid()), 'signing', 'an event moves between substates');

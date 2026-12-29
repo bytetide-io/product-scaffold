@@ -49,9 +49,10 @@ const server = spawn("make", ["-s", "explore"], { env: { ...process.env, EXPLORE
 let browser;
 try {
   for await (const chunk of server.stdout) if (String(chunk).includes(`http://localhost:${port}`)) break;
-  const status = (host) => new Promise((resolve, reject) =>
-    get({ host: "127.0.0.1", port, path: "/data.json", headers: { host } }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject));
+  const status = (host, path = "/data.json") => new Promise((resolve, reject) =>
+    get({ host: "127.0.0.1", port, path, headers: { host } }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject));
   assert.equal(await status("attacker.example"), 403);
+  assert.equal(await status(`localhost:${port}`, "//"), 404);
 
   const require = createRequire(path.resolve("web/package.json"));
   const { chromium } = require("@playwright/test");
@@ -70,6 +71,13 @@ try {
     await diagram.getByRole("link", { name: /^app\.approval id/ }).click();
     await details.getByText("Something a reviewer must decide on").waitFor();
     await accessible();
+    // Drawing the page again keeps the keyboard where it was, and a schema can be hidden while its table is open.
+    const focused = () => page.evaluate(() => document.activeElement.getAttribute("href") ?? document.activeElement.value ?? document.activeElement.id);
+    assert.equal(await focused(), "#/relation/app.approval");
+    await page.getByRole("checkbox", { name: "app", exact: true }).press("Space");
+    await diagram.getByRole("link", { name: /^app\.approval id/ }).waitFor({ state: "detached" });
+    assert.equal(await focused(), "app");
+    await page.getByRole("checkbox", { name: "app", exact: true }).press("Space");
     await details.getByRole("link", { name: "approval 1.0.0" }).click();
     await diagram.getByRole("link", { name: /^pending start \d+ now/ }).waitFor();
     await diagram.getByRole("link", { name: /^pending/ }).click();
@@ -77,6 +85,7 @@ try {
     await accessible();
     await details.getByRole("link", { name: /^api\.review/ }).click();
     await details.getByRole("heading", { name: /^api\.review/ }).waitFor();
+    assert.equal(await focused(), "details");
     await details.getByRole("link", { name: "app_member", exact: true }).click();
     await details.getByRole("heading", { name: "app_member" }).waitFor();
     await accessible();

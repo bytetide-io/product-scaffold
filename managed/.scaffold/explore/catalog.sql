@@ -88,7 +88,6 @@ WITH namespaces AS (
   WHERE exited_at IS NULL GROUP BY statechart_id, state_id
 )
 SELECT jsonb_build_object(
-  'format', 1,
   'database', current_database(),
   'relations', (SELECT coalesce(jsonb_agg(jsonb_build_object(
       'id', c.label, 'schema', c.nspname, 'name', c.relname,

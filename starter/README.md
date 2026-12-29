@@ -55,25 +55,20 @@ updater on a branch and review its changes with the normal CI workflow.
 
 ## Explore the software
 
-Run `make explore` and open the link it prints. It starts the development database,
-deploys pending changes and shows two linked views, read from the database each time you
-load or reload the page:
+Run `make explore` and open the link it prints. It deploys pending changes to the
+development database and shows two linked views, read again on each reload:
 
-- **Database** draws tables, views and foreign keys. Choose one to see its columns, who
-  can reach it, which rows they get and which commands use it.
-- **Statecharts** draws every deployed version with the number of items in each state now,
-  plus charts that so far exist only as files. Choose one to see the commands that send
-  its events and the roles that may call them.
+- **Database:** tables, views and foreign keys, with who can reach each one, which rows
+  they get and which commands use it.
+- **Statecharts:** every version, deployed or only a file, with the number of items in each
+  state, the commands that send its events and the roles that may call them.
 
-Links marked *inferred* come from reading the text of a function, because PostgreSQL does
-not record them. Dynamic SQL and names without a schema are missed. Describe new
-tables, views and commands with `COMMENT ON` in their migration, and the page shows it.
+Links marked *inferred* are read from a function's text, which misses dynamic SQL and names
+without a schema. Descriptions come from `COMMENT ON` in your migrations.
 
-`make explore-json` prints the same information for scripts and agents, without
-starting or migrating the database. Both connect as the local superuser in a read-only transaction
-and output definitions and counts, never row contents. The page only answers on this
-computer. Set `EXPLORE_PORT` if 4400 is taken.
-Infrastructure is not shown, because Terraform describes only the gateway so far.
+`make explore-json` prints the same for scripts and agents, without starting or migrating
+the database. Both read definitions and counts, never row contents, and the page only
+answers on this computer. Set `EXPLORE_PORT` if 4400 is taken.
 
 ## Change the frontend
 
@@ -110,14 +105,16 @@ and the review ends in `approved` once a substate reaches `signed`:
 </state>
 ```
 
-A state with substates names the first one in `initial`. Transitions connect states with
-the same parent, so put an event that leaves the whole group on the group itself. An event
-name cannot repeat inside a state that already accepts it, and cannot be `done` or `error`, which
-SCXML reserves. If a state reacts to `done.state.NAME`, each of its substates that can finish itself
-needs a transition out, because the engine would otherwise finish the outer state too early. The engine sends
-`done.state.NAME` itself, and commands must refuse it from callers. `app.approval.state` holds the
-innermost state. Copy `app.approval_machine_state`, `app.available_events` and the check in
-`app.transition_approval` for your own workflow. `database/test/substates.sql` shows the behavior to test.
+The rules, which `make charts-validate` checks and explains:
+
+- A state with substates names the first one in `initial`.
+- Transitions connect states with the same parent. An event that leaves the whole group goes on the group.
+- An event name cannot repeat inside a state that already accepts it, and cannot be `done` or `error`.
+- If a state reacts to `done.state.NAME`, each substate with its own substates needs a transition out.
+
+The engine sends `done.state.NAME` itself, so refuse it from callers. For your own workflow, copy the
+three parts of the `substates` migration: the innermost state, the available events and the receipt
+constraint. `database/test/substates.sql` shows the behavior to test.
 
 1. Add a new version under charts/NAME-X.Y.Z.scxml. Keep earlier versions intact.
 2. Run `make charts-validate charts-preview` and open the printed HTML file to step through events offline.

@@ -73,16 +73,15 @@ if (process.argv.includes("--json")) {
     // Another website could point its own name at this port. Only answer to local names.
     if (![`localhost:${port}`, `127.0.0.1:${port}`].includes(request.headers.host)) return send(403, "text/plain", "Open the explorer on localhost.");
     if (request.method !== "GET") return send(405, "text/plain", "Read only.");
-    const { pathname } = new URL(request.url, "http://localhost");
-    if (pathname === "/data.json") {
+    if (request.url === "/data.json") {
       try {
         return send(200, "application/json", JSON.stringify(await read()));
       } catch (error) {
         return send(503, "text/plain; charset=utf-8", error.message);
       }
     }
-    if (!Object.hasOwn(files, pathname)) return send(404, "text/plain", "Not found.");
-    const [file, type] = files[pathname];
+    if (!Object.hasOwn(files, request.url)) return send(404, "text/plain", "Not found.");
+    const [file, type] = files[request.url];
     return send(200, type, readFileSync(path.join(here, file)));
   });
   server.on("error", (error) => {
