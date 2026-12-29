@@ -215,6 +215,11 @@ using an `approval` chart and that all state rows match their machines'
 chart IDs. The chart migration validates existing data and adds unique
 indexes on engine tables. Schedule it with those locks in mind.
 
+To use statecharts with substates, copy `tools/charts.cjs` and `tools/preview.cjs` from the
+selected tag. Existing flat charts generate the same files as before. Projects still using the
+approval example can append the `substates` Sqitch change after `authorization` and copy its test. Without it, an approval
+inside a substate fails, because the original functions expect a single active state.
+
 Remove the old `db-roundtrip` recipe and its `db-deploy` prerequisite
 from the product Makefile. The shared `.scaffold/ci.mk` now owns the target.
 Copy `database/test/ci/approval_concurrency.sql` if you retain the example.

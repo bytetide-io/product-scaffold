@@ -31,11 +31,17 @@ assert.ok(data.uses.some((u) => u.from === "api.my_approvals" && u.to === "app.a
 assert.deepEqual(data.relations.filter((r) => ["app", "api"].includes(r.schema) && !r.description).map((r) => r.id), []);
 assert.doesNotMatch(json, /Review the project brief|Private approval fixture|must survive/, "Row contents must stay in the database");
 
-// A chart that is not deployed yet, with a step back and an event that changes nothing.
+// A chart that is not deployed yet, with substates, a step back and an event that changes nothing.
 const draft = "charts/order-1.0.0.scxml";
 writeFileSync(draft, `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="order" initial="draft">
   <state id="draft"><transition event="edit" target="draft"/><transition event="submit" target="review"/></state>
-  <state id="review"><transition event="reject" target="draft"/><transition event="accept" target="paid"/></state>
+  <state id="review" initial="checking">
+    <transition event="reject" target="draft"/>
+    <transition event="done.state.review" target="paid"/>
+    <state id="checking"><transition event="pass" target="signing"/></state>
+    <state id="signing"><transition event="return" target="checking"/><transition event="sign" target="signed"/></state>
+    <final id="signed"/>
+  </state>
   <final id="paid"/>
 </scxml>`);
 const port = 4471;
@@ -80,6 +86,18 @@ try {
     await page.goto(`http://localhost:${port}/#/chart/order%401.0.0`);
     await diagram.getByRole("link", { name: "draft start ↻ edit" }).waitFor();
     await details.getByText("not deployed", { exact: true }).waitFor();
+    const box = (name) => diagram.getByRole("link", { name }).locator("rect").boundingBox();
+    const outer = await box(/^review/);
+    for (const name of [/^checking/, /^signing/, /^signed/]) {
+      const inner = await box(name);
+      assert.ok(inner.x > outer.x && inner.y > outer.y && inner.x + inner.width < outer.x + outer.width
+        && inner.y + inner.height < outer.y + outer.height, `${name} is drawn inside review`);
+    }
+    await diagram.getByRole("link", { name: /^signing/ }).click();
+    await details.getByText("reject, then draft (from review)").waitFor();
+    await details.getByRole("link", { name: "review", exact: true }).first().click();
+    await details.getByText("when finished, then paid").waitFor();
+    await accessible();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "The page is wider than the screen");
     assert.deepEqual(problems, []);
     await context.close();

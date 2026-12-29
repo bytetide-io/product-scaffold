@@ -100,17 +100,30 @@ function roleDetails(r) {
   ];
 }
 
+// The engine sends done.state.X itself when a substate of X reaches a final state.
+const eventName = (event) => (event.startsWith("done.state.") ? "when finished" : event);
+
 function chartDetails(c, stateId) {
   const state = c.states.find((s) => s.id === stateId);
+  const around = [];
+  for (let at = state?.parent; at; at = c.states.find((s) => s.id === at).parent) around.push(at);
+  const inside = c.states.filter((s) => state && s.parent === state.id);
+  const stateLink = (name) => h("a", { href: `${href("chart", c.id)}/${encodeURIComponent(name)}` }, name);
   const versions = data.charts.filter((x) => x.name === c.name && x.id !== c.id);
   const events = c.transitions.filter((t) => !state || t.from === state.id);
   return [
     h("h2", {}, state ? `${c.name}: ${state.id}` : `${c.name} ${c.version}`),
     state && h("p", {}, h("a", { href: href("chart", c.id) }, `All of ${c.name} ${c.version}`)),
     !c.deployed && h("p", {}, h("span", { class: "badge" }, "not deployed"), " This version only exists as a file in charts/."),
-    state && h("p", {}, [state.initial && "Items start here.", state.final && "Final: nothing leaves this state."].filter(Boolean).join(" ")),
+    state && h("p", {}, [state.initial && "Items start here.", state.final && (state.parent ? `Final: finishes ${state.parent}.` : "Final: nothing leaves this state.")].filter(Boolean).join(" ")),
     state && c.deployed && h("p", {}, `${state.items} ${state.items === 1 ? "item is" : "items are"} here now.`),
-    section("Accepted events", list(events.map((t) => `${state ? "" : `${t.from}: `}${t.event}, then ${t.to}`), "None.")),
+    around.length ? section("Inside", list(around.map(stateLink))) : null,
+    inside.length ? section("Substates", list(inside.map((s) => stateLink(s.id)))) : null,
+    section("Accepted events", list([
+      ...events.map((t) => `${state ? "" : `${t.from}: `}${eventName(t.event)}, then ${t.to}`),
+      ...around.flatMap((outer) => c.transitions.filter((t) => t.from === outer && !t.event.startsWith("done."))
+        .map((t) => h("span", {}, `${t.event}, then ${t.to} (from `, stateLink(outer), ")"))),
+    ], "None.")),
     section("Commands that send events", list(c.commands.map((id) => h("span", {}, linkTo(id), " ", inferred("inferred"), ", callable by ",
       joined(command(id).callable_by.map(roleLink)))), "None found.")),
     section("Tables that follow it", list(c.tables.map(linkTo), "None found. A table is linked when a foreign key fixes its chart name.")),
@@ -136,10 +149,10 @@ function databaseDiagram(selected) {
 
 function chartDiagram(c, stateId) {
   const boxes = c.states.map((s) => ({
-    id: s.id, href: `${href("chart", c.id)}/${encodeURIComponent(s.id)}`, title: s.id, kind: `state${s.final ? " final" : ""}`,
-    lines: [[s.initial && "start", s.final && "final", s.parent && `in ${s.parent}`].filter(Boolean).join(", "), s.items == null ? "" : `${s.items} now`].filter(Boolean),
+    id: s.id, parent: s.parent, href: `${href("chart", c.id)}/${encodeURIComponent(s.id)}`, title: s.id, kind: `state${s.final ? " final" : ""}`,
+    lines: [[s.initial && "start", s.final && "final"].filter(Boolean).join(", "), s.items == null ? "" : `${s.items} now`].filter(Boolean),
   }));
-  const arrows = c.transitions.map((t) => ({ from: t.from, to: t.to, label: t.event, kind: "moves" }));
+  const arrows = c.transitions.map((t) => ({ from: t.from, to: t.to, label: eventName(t.event), kind: "moves" }));
   return { boxes, arrows, label: `Statechart ${c.name} ${c.version}`, selected: stateId };
 }
 

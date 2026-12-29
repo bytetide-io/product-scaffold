@@ -55,14 +55,14 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 svg { display: block; margin: auto; }
 svg text { font: 14px system-ui, sans-serif; fill: var(--quiet); }
 svg .title { font-weight: 600; fill: var(--text); }
-svg .event { fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 6px; }
+svg .event { pointer-events: none; fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
 .box rect { fill: var(--raised); stroke: var(--border); }
 .box.view rect { fill: var(--view); }
 .box.state rect { fill: var(--state); }
 .box.final rect { stroke-width: 3; }
 .box:hover rect, .box:focus-visible rect { stroke: var(--accent); }
 .box[aria-current] rect { stroke: var(--accent); stroke-width: 3; }
-.arrow { fill: none; stroke: var(--quiet); }
+.arrow { pointer-events: none; fill: none; stroke: var(--quiet); }
 .arrow.reads { stroke-dasharray: 5 4; }
 .arrow.near { stroke: var(--accent); stroke-width: 2; }
 marker path { fill: var(--quiet); }

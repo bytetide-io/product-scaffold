@@ -62,7 +62,12 @@ export function fromFile(parsed, version) {
     name: parsed.name,
     version,
     deployed: false,
-    states: [...parsed.states].map(([id, final]) => ({ id, parent: null, initial: id === parsed.initial, final, items: null })),
+    states: [...parsed.states].map(([id, final]) => ({
+      id, final, items: null,
+      // Products update their own parser separately. An older one only knows flat charts.
+      parent: parsed.parents?.get(id) ?? null,
+      initial: parsed.initials?.has(id) ?? id === parsed.initial,
+    })),
     transitions: parsed.edges.map((e) => ({ from: e.from, event: e.event, to: e.target })),
   };
 }

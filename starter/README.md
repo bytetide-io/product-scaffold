@@ -93,9 +93,29 @@ exception for one file, or a package outside the approved stack, in
 Start with the [diagram](charts/approval-1.0.0.md) and [SCXML](charts/approval-1.0.0.scxml).
 The original migration is historical. CI checks its deployed states and transitions
 against SCXML. Use a visual SCXML editor for layout or open the generated Markdown
-on GitHub. Only flat states, finals and single-event transitions with simple identifiers
+on GitHub. States, substates, finals and single-event transitions with simple identifiers
 are supported. Guards, parallel states, executable content and editor metadata fail
 validation. Keep layout metadata out of the source file.
+
+Use substates when several steps share an event. Here `withdraw` works from both steps,
+and the review ends in `approved` once a substate reaches `signed`:
+
+```xml
+<state id="review" initial="checking">
+  <transition event="withdraw" target="withdrawn"/>
+  <transition event="done.state.review" target="approved"/>
+  <state id="checking"><transition event="pass" target="signing"/></state>
+  <state id="signing"><transition event="sign" target="signed"/></state>
+  <final id="signed"/>
+</state>
+```
+
+A state with substates names the first one in `initial`. Transitions connect states with
+the same parent, so put an event that leaves the whole group on the group itself. An event
+name cannot repeat inside a state that already accepts it. The engine sends
+`done.state.NAME` itself, and commands must refuse it from callers. `app.approval.state` holds the
+innermost state. Copy `app.approval_machine_state`, `app.available_events` and the check in
+`app.transition_approval` for your own workflow. `database/test/substates.sql` shows the behavior to test.
 
 1. Add a new version under charts/NAME-X.Y.Z.scxml. Keep earlier versions intact.
 2. Run `make charts-validate charts-preview` and open the printed HTML file to step through events offline.

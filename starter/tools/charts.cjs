@@ -1,4 +1,5 @@
-// Flat, deterministic SCXML only. Never discard unsupported executable content.
+// Deterministic SCXML with nested states. Never discard unsupported content.
+// Parallel states are refused, so an item is always in one innermost state.
 const fs = require('node:fs')
 const path = require('node:path')
 const sax = require(require.resolve('sax', { paths: [path.resolve(__dirname,'..','web')] }))
@@ -9,7 +10,9 @@ function check(ok, message) {
 function parse(xml) {
   const parser = sax.parser(true, { strictEntities: true })
   const stack = [], states = new Map(), edges = []
-  let root, current
+  const parents = new Map(), starts = new Map() // state to parent, compound state to its first substate
+  const inside = [] // ids of the open states, outermost first
+  let root
   const reject = () => { throw new Error('Unsupported XML content') }
   parser.onerror = err => { throw err }
   parser.ondoctype = parser.onsgmlDeclaration = parser.oncdata = reject
@@ -27,28 +30,55 @@ function parse(xml) {
       delete a.version
       fields('name', 'initial')
       root = a
-    } else if (parent === 'scxml' && ['state','final'].includes(name)) {
-      fields('id')
+    } else if (['scxml','state'].includes(parent) && ['state','final'].includes(name)) {
+      if (name === 'state' && 'initial' in a) {
+        fields('id','initial')
+        starts.set(a.id, a.initial)
+      } else fields('id')
       check(!states.has(a.id), 'Duplicate state ' + a.id)
-      current = a.id
-      states.set(current, name === 'final')
+      parents.set(a.id, inside.at(-1) ?? null)
+      states.set(a.id, name === 'final')
+      inside.push(a.id)
     } else if (parent === 'state' && name === 'transition') {
-      fields('event','target')
-      check(!edges.some(e => e.from === current && e.event === a.event), 'Ambiguous transition')
-      edges.push({from: current, ...a})
+      const from = inside.at(-1)
+      // The engine sends this event itself once a substate reaches a final state.
+      const done = a.event === 'done.state.' + from
+      if (done) check(Object.keys(a).length === 2 && 'target' in a, 'Expected only event and target')
+      else fields('event','target')
+      check(!edges.some(e => e.from === from && e.event === a.event), 'Ambiguous transition')
+      edges.push({from, ...a})
     } else reject()
     stack.push(name)
   }
-  parser.onclosetag = () => stack.pop()
+  parser.onclosetag = () => {
+    if (['state','final'].includes(stack.pop())) inside.pop()
+  }
   parser.write(xml).close()
   check(stack.length === 0,'Unclosed SCXML')
   check(root && states.get(root.initial) === false, 'Initial state must be a non-final state')
-  for (const e of edges) check(states.has(e.target), 'Missing target ' + e.target)
-  return {...root, states, edges}
+  check(parents.get(root.initial) === null, 'Initial state must be at the top level')
+  const children = id => [...parents].filter(([, parent]) => parent === id).map(([child]) => child)
+  for (const id of states.keys()) {
+    const first = starts.get(id)
+    check(children(id).length === 0 || first, 'State ' + id + ' has substates. Name the first one with initial')
+    check(!first || (parents.get(first) === id && !states.get(first)), 'Initial state of ' + id + ' must be one of its own non-final substates')
+  }
+  for (const e of edges) {
+    check(states.has(e.target), 'Missing target ' + e.target)
+    // The engine leaves and enters whole levels, so both ends must share a parent.
+    check(parents.get(e.from) === parents.get(e.target),
+      'Transition ' + e.event + ' from ' + e.from + ' to ' + e.target + ' crosses a state boundary. Put it on the enclosing state')
+    if (e.event.startsWith('done.'))
+      check(children(e.from).some(id => states.get(id)), 'State ' + e.from + ' never finishes, because it has no final substate')
+    for (let id = parents.get(e.from); id !== null; id = parents.get(id))
+      check(!edges.some(other => other.from === id && other.event === e.event),
+        'Event ' + e.event + ' is accepted by both ' + e.from + ' and the enclosing ' + id)
+  }
+  return {...root, states, edges, parents, initials: new Set([root.initial, ...starts.values()])}
 }
 
 function generate(file, mode) {
-  const {name, initial, states, edges} = parse(fs.readFileSync('charts/' + file,'utf8'))
+  const {name, initial, states, edges, parents, initials} = parse(fs.readFileSync('charts/' + file,'utf8'))
   const version = file.slice(name.length + 1, -6)
   check(file === name + '-' + version + '.scxml' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version), 'Use NAME-X.Y.Z.scxml')
   const base = file.slice(0,-6)
@@ -56,17 +86,35 @@ function generate(file, mode) {
   const legacy = base === 'approval-1.0.0'
   const where = "name = '" + name + "' AND version = fsm.to_semver('" + version + "')"
   const lookup = '(SELECT id FROM fsm.statechart WHERE ' + where + ')'
-  const rows = [...states].map(([id,final]) => "('" + id + "'," + (id === initial) + ',' + final + ')')
+  const nested = [...parents.values()].some(Boolean)
+  const parentSQL = id => parents.get(id) ? "'" + parents.get(id) + "'" : 'NULL::text'
+  // Flat charts keep the SQL they shipped with, because deployed migrations never change.
+  const row = id => "('" + id + "'," + initials.has(id) + ',' + states.get(id) + (nested ? ',' + parentSQL(id) : '') + ')'
+  const rows = [...states.keys()].map(row)
+  const depth = id => parents.get(id) ? 1 + depth(parents.get(id)) : 0
+  const levels = []
+  for (const id of states.keys()) (levels[depth(id)] ??= []).push(row(id))
   const links = edges.map(e => "('" + [e.from,e.event,e.target].join("','") + "')")
   const stateSQL = 'VALUES ' + rows.join(', ')
   const edgeSQL = links.length ? 'VALUES ' + links.join(', ') : 'SELECT NULL::text, NULL::text, NULL::text WHERE false'
   const lines = ['# ' + base, '', 'Generated from [' + file + '](' + file + ').', '', '```mermaid','stateDiagram-v2']
-  for (const id of states.keys()) lines.push('    state "' + id + '" as s_' + id)
-  lines.push('    [*] --> s_' + initial)
-  for (const e of edges) lines.push('    s_' + e.from + ' --> s_' + e.target + ' : ' + e.event)
-  for (const [id,final] of states) if (final) lines.push('    s_' + id + ' --> [*]')
+  function diagram(parent, first, indent) {
+    const level = [...states].filter(([id]) => parents.get(id) === parent)
+    for (const [id] of level) {
+      const start = [...states.keys()].find(child => parents.get(child) === id && initials.has(child))
+      lines.push(indent + 'state "' + id + '" as s_' + id + (start ? ' {' : ''))
+      if (start) {
+        diagram(id, start, indent + '    ')
+        lines.push(indent + '}')
+      }
+    }
+    lines.push(indent + '[*] --> s_' + first)
+    for (const e of edges) if (parents.get(e.from) === parent) lines.push(indent + 's_' + e.from + ' --> s_' + e.target + ' : ' + e.event)
+    for (const [id, final] of level) if (final) lines.push(indent + 's_' + id + ' --> [*]')
+  }
+  diagram(null, initial, '    ')
   lines.push('```','')
-  if (mode === 'preview') return require('./preview.cjs')(base, initial, states, edges)
+  if (mode === 'preview') return require('./preview.cjs')(base, {initial, states, edges, parents, initials})
   if (mode === 'validate') return
   function emit(dest, value, immutable = false) {
     const old = fs.existsSync(dest) ? fs.readFileSync(dest,'utf8') : null
@@ -76,8 +124,8 @@ function generate(file, mode) {
   }
   const header = '-- Generated from charts/' + file + '\nBEGIN;\n'
   const assertions = [
-    'SELECT id, is_initial, is_final FROM fsm.state WHERE statechart_id = ' + lookup +
-      ' AND parent_id IS NULL AND cardinality(on_entry) = 0 AND cardinality(on_exit) = 0',
+    'SELECT id, is_initial, is_final' + (nested ? ', parent_id' : '') + ' FROM fsm.state WHERE statechart_id = ' + lookup +
+      (nested ? '' : ' AND parent_id IS NULL') + ' AND cardinality(on_entry) = 0 AND cardinality(on_exit) = 0',
     'SELECT source_state, event, target_state FROM fsm.transition WHERE statechart_id = ' + lookup
   ]
   const verify = [stateSQL,edgeSQL].map((expected,i) =>
@@ -88,7 +136,11 @@ function generate(file, mode) {
   if (!legacy) {
     emit('database/deploy/' + change + '.sql',header +
       "INSERT INTO fsm.statechart(name,version) VALUES ('" + name + "',fsm.to_semver('" + version + "'));\n" +
-      'INSERT INTO fsm.state(statechart_id,id,name,is_initial,is_final) SELECT ' + lookup + ',s.id,s.id,s.i,s.f FROM (' + stateSQL + ') s(id,i,f);\n' +
+      (nested
+        // Parents first, because the engine looks them up while inserting a substate.
+        ? levels.map(level => 'INSERT INTO fsm.state(statechart_id,id,name,is_initial,is_final,parent_id) SELECT ' + lookup +
+          ',s.id,s.id,s.i,s.f,s.p FROM (VALUES ' + level.join(', ') + ') s(id,i,f,p);\n').join('')
+        : 'INSERT INTO fsm.state(statechart_id,id,name,is_initial,is_final) SELECT ' + lookup + ',s.id,s.id,s.i,s.f FROM (' + stateSQL + ') s(id,i,f);\n') +
       'INSERT INTO fsm.transition(statechart_id,source_state,event,target_state) SELECT ' + lookup + ',e.* FROM (' + edgeSQL + ') e;\nCOMMIT;\n',true)
     emit('database/revert/' + change + '.sql',header +
       '-- Block new machine references before checking for live machines.\n' +

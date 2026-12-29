@@ -152,12 +152,42 @@ fi
   cd "$sandbox"
   mkdir -p charts database/deploy database/revert database/verify
   cp "$root/charts/approval-1.0.0.scxml" charts/approval-2.0.0.scxml
-  echo 'chart_approval_2_0_0 [delivery]' > database/sqitch.plan
+  cat > charts/signoff-1.0.0.scxml <<'XML'
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="signoff" initial="review">
+  <state id="review" initial="reading">
+    <transition event="done.state.review" target="closed"/>
+    <state id="reading"><transition event="read" target="signing"/></state>
+    <state id="signing" initial="first">
+      <transition event="done.state.signing" target="signed"/>
+      <state id="first"><transition event="sign" target="last"/></state>
+      <final id="last"/>
+    </state>
+    <final id="signed"/>
+  </state>
+  <final id="closed"/>
+</scxml>
+XML
+  printf 'chart_approval_2_0_0 [delivery]\nchart_signoff_1_0_0 [delivery]\n' > database/sqitch.plan
   node "$root/tools/charts.cjs" generate
   node "$root/tools/charts.cjs" check
   cd "$root"
   migrate < "$sandbox/database/deploy/chart_approval_2_0_0.sql"
   migrate < "$sandbox/database/verify/chart_approval_2_0_0.sql"
+  # Substates two levels deep finish each other in the real engine.
+  migrate < "$sandbox/database/deploy/chart_signoff_1_0_0.sql"
+  migrate < "$sandbox/database/verify/chart_signoff_1_0_0.sql"
+  sql <<'SQL'
+BEGIN;
+SELECT id AS machine FROM fsm.start_machine_with_latest_statechart('signoff') \gset
+SELECT fsm.notify_state_machine(machine_id => :machine, event_name => 'read');
+SELECT 1 / (array_agg(state_id ORDER BY state_id) = '{first,review,signing}')::int
+FROM fsm.state_machine_state WHERE state_machine_id = :machine AND exited_at IS NULL;
+SELECT fsm.notify_state_machine(machine_id => :machine, event_name => 'sign');
+SELECT 1 / (array_agg(state_id) = '{closed}')::int
+FROM fsm.state_machine_state WHERE state_machine_id = :machine AND exited_at IS NULL;
+ROLLBACK;
+SQL
+  migrate < "$sandbox/database/revert/chart_signoff_1_0_0.sql"
   sql <<'SQL'
 BEGIN;
 SET LOCAL ROLE app_owner;
