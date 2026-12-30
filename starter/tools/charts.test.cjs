@@ -113,6 +113,7 @@ test('a finished substate that nothing follows still accepts events of the state
 })
 for (const [name,bad,message] of [
   ['a transition from one parallel part to another', parallel.replace('<state id="legal" initial="legal_open">','<state id="legal" initial="legal_open"><transition event="skip" target="finance"/>'), /active together with its neighbours/],
+  ['a part that restarts itself', parallel.replace('<state id="legal" initial="legal_open">','<state id="legal" initial="legal_open"><transition event="reset" target="legal"/>'), /active together with its neighbours/],
   ['a parallel state with one part', parallel.replace(/<state id="finance"[^]*?<final id="finance_done"\/>\s*<\/state>/,''), /at least two parts/],
   ['a parallel state that waits for a part without an end', parallel.replace('<final id="finance_done"/>','<state id="finance_done"/>'), /never finishes/],
   ['a final part', parallel.replace('</parallel>','<final id="x"/></parallel>'), /cannot be final/],

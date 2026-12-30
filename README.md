@@ -111,7 +111,8 @@ agent misses an instruction.
   whether API roles can access private schemas or write directly to tables or views,
   and whether each API role limits how long a query may run and wait for a lock.
   New product schemas are discovered automatically. The RLS and function checks
-  exclude PostgreSQL internals, extension members, Sqitch and pg_statecharts. Keep product objects in their own schemas.
+  exclude PostgreSQL internals, extension members and Sqitch. Keep product
+  objects in their own schemas.
 - [database/access.txt](starter/database/access.txt) records the database
   owner and every role, grant, policy and callable function. CI fails when the database differs, so a new
   way to reach data always appears as a line in the PR. Row-level security
@@ -204,7 +205,7 @@ go -C managed/.scaffold/cli build -o "$SCAFFOLD_SOURCE/scaffold" .
 
 The CLI reads tags from `SCAFFOLD_SOURCE` or the current directory if unset.
 Replace `<release-tag>` with a published tag from `git tag --list`. Each tag
-installs its own files. Tags through v0.1.1 still include Python tooling.
+installs its own files.
 Then run from the existing project's root, on a regular Git branch:
 
 ```sh
@@ -219,20 +220,9 @@ your existing `AGENTS.md` at `.scaffold/agent/engineering.md`. The starter's
 Makefile, example migrations, workflow configuration, and application code
 are copied only when creating a new project.
 
-When upgrading, check grants for roles with `USAGE` on `api`, including
-inherited and column grants. Route writes through commands before revoking
-direct access. Projects still using the original approval example can append
-the `approval_result` and `approval_chart` Sqitch changes in order and copy
-their tests, both from v0.3.0. Check that every approval has a distinct machine on shard 1
-using an `approval` chart and that all state rows match their machines'
-chart IDs. The chart migration validates existing data and adds unique
-indexes on engine tables. Schedule it with those locks in mind.
-
-Remove the old `db-roundtrip` recipe and its `db-deploy` prerequisite
-from the product Makefile. The shared `.scaffold/ci.mk` now owns the target.
-Copy `database/test/ci/approval_concurrency.sql` if you retain the example.
-Tests under `database/test/ci/` run only in the disposable stack and can commit
-changes. The concurrency test uses the PostgreSQL dblink extension there.
+The shared checks expect the starter's roles and permissions. Take them from
+`starter/database/init/00-roles.sql` and compare the grants that `make access` prints.
+Tests under `database/test/ci/` run only in the disposable stack and can commit changes.
 
 ## Choose when to update
 
@@ -278,18 +268,6 @@ From a generated project root, the built CLI supports these commands.
 Use the full binary path above or put the binary on PATH. Generated projects
 use their own pinned Go source for hooks and CI without installing a binary.
 
-### Upgrade from the Python harness
-
-In the same PR as the first Go update, port the hook in
-`starter/.claude/settings.json`, the migration check in
-`starter/.github/workflows/ci.yml`, and the check and api-test targets in
-`starter/Makefile` from the selected tag. Copy the `/.local/` and
-`/.chart-preview/` lines of `starter/.gitignore` too, because `.local/` holds
-the local signing secret. The update removes the old managed scripts. Retire
-`database/test_api.py` after moving any custom assertions to product tests.
-The built-in API check assumes the starter approval fixture.
-Run `make ci` and verify that editing a tracked migration is blocked.
-
 ## Contribute
 
 Product teams send reusable improvements to the scaffold through an upstream
@@ -307,175 +285,3 @@ data survives both rollback targets and exercises the checks on new schemas.
 Use a new tag for each release and leave published tags in place.
 
 Apache-2.0.
-
-## Approval reference and adoption
-
-See the [rendered statechart](starter/charts/approval-1.0.0.md) and
-[starter guide](starter/README.md#review-an-approval-change). The new reference
-adds signed, assignment-scoped review, durable provider delivery, runtime response
-checks, diagrams and a live schema inspector. Run the generated project's checks
-against the candidate commit before tagging. A tag is required to distribute it.
-
-Existing projects should adopt this in a dedicated upgrade PR. Take the shared
-update, then port the starter Makefile, charts, tools, web dependencies and generated
-contract, worker, Compose changes and tests together if retaining the example.
-Before deploying delivery, provision app_member and app_dispatcher as NOLOGIN roles
-and grant them to api_authenticator. Docker init scripts only run on new volumes.
-Append the delivery change and its scripts. The new trigger queues future approvals only.
-Review provider deduplication, tenant assignments, operating thresholds and the
-[deployment checklist](starter/infra/README.md) before enabling the worker.
-
-### Projects created with pg_statecharts
-
-New projects keep their statecharts in plain tables. Projects up to v0.3.0 run on a vendored
-copy of pg_statecharts. **Those keep working, and an update never changes their engine.** The
-shared checks, `make explore` and `scaffold trace` support both.
-
-- Keep your own `tools/charts.cjs`, `charts/*.sql` and diagnostics SQL. The new ones only
-  write for the `workflow` schema.
-- The starter files these upgrade notes tell you to copy for the old engine, such as
-  `approval_state`, `authorization` and the approval tests, are in v0.3.0. To add the
-  `safety` change, write the comments and the policy as the time limits section describes.
-- Add new workflows on the engine you have. The new generator processes every file in
-  `charts/`, so it would overwrite the checks of the old charts.
-- No product had live data on the engine when this changed, so there is no script that moves
-  existing items. A project without data worth keeping can start its database again from the
-  new starter migrations.
-
-### Upgrade to restricted command roles
-
-The shared guardrails now reject SECURITY DEFINER functions in `api` that run
-as a table owner, a superuser or a role with access to the statechart engine.
-Existing products will fail this check until they move their commands, so plan
-it as part of the upgrade PR.
-
-1. Provision app_member_command and app_dispatcher_command as NOLOGIN roles.
-   Never grant them to api_authenticator. For existing local volumes, run
-   the two new statements from the starter's init script.
-2. If you retain the approval example, append `approval_state` and `authorization`
-   after `delivery`, with their scripts and tests. This removes
-   `api.approval_event`, which had no assignment check. Call `api.review`.
-   Otherwise follow the same pattern for your own commands.
-   `approval_state` locks approvals while it fills the new column.
-3. Port the Makefile targets, `.github/workflows/ci.yml`, tools and web files. Run
-   `make access` and review the first `database/access.txt` line by line.
-4. Restore any edited shared files, or record them with `--keep`.
-
-### Upgrade to migrations without superuser rights
-
-Managed PostgreSQL, such as Cloud SQL, gives migrations no superuser. The local
-stack and CI now deploy as `app_migrator`, so a missing grant fails there first.
-Tests still sign in as `postgres`.
-
-1. Provision `app_migrator` as a login that owns the database and is a member of
-   `app_owner` and every command role. Never grant it to api_authenticator.
-   Copy the statements from the starter's init script, and point the target in
-   `database/sqitch.conf` at it.
-2. Recreate local volumes with `docker compose --env-file .scaffold/images.env
-   down --volumes`, which deletes local data. Objects that `postgres` deployed
-   keep that owner, and `app_migrator` cannot change them.
-3. Run `make db-roundtrip` and fix what it reports in changes you have not
-   deployed yet. A project created from `main` between v0.1.1 and this change
-   also needs the new `authorization` deploy script and the new verify scripts
-   of `delivery`, `authorization` and `observability`. For a deployed change,
-   provision the role on the shared database first and move ownership with a
-   reviewed one-time script.
-4. Sign in to migrations as the database owner itself. The guardrails refuse
-   any other role that can become it, whatever PostgREST's login is called,
-   and any SECURITY DEFINER function it owns. Move those to an application
-   role with `ALTER FUNCTION ... OWNER TO`, in a new change once deployed.
-5. Run `make db-deploy access` and review the new owner and membership lines,
-   including the `database: owner` line.
-
-### Upgrade to reviewed owner rights and time limits
-
-The shared checks now find three gaps that earlier releases let through. Existing
-products will fail `make ci` until they close them, so do it in the upgrade PR.
-
-1. A private function, trigger function or view that runs as a table owner, and that a
-   command can use, skips row-level security. Check that each one the guardrail lists refuses the wrong
-   caller, then add `Owner rights reviewed: ` and the reason to its `COMMENT` in a new
-   change. If you retain the approval example, also rewrite its `approval_assigned` policy as
-   `id = ANY (ARRAY(SELECT approval_id FROM app.assignment))`, so that lists use the index.
-2. Each role that PostgREST switches to needs `statement_timeout` and `lock_timeout`, and
-   the role that owns the database and runs migrations needs `lock_timeout`. Copy the
-   `ALTER ROLE` lines from the starter's init script and run them on existing local
-   volumes and on every shared database. Check your slowest requests against the limits
-   first. A cancelled request gets HTTP 500.
-3. Every view and command in `api` needs a database test whose name says who it turns
-   away, such as `api.review refuses a wrong tenant`. `make refusal-tests` lists the
-   missing ones while the development database runs.
-4. Run `make access` and review the reasons it now prints.
-
-### Upgrade to the merge guard
-
-The shared CLI now also checks merges. Existing products turn it on themselves.
-
-1. Copy the `Bash` hook, with its timeout, from `starter/.claude/settings.json`.
-2. Copy the marker instructions at the end of `starter/.claude/agents/stack-reviewer.md`
-   into your reviewer. Post its report as a comment on the PR.
-3. Sign in `gh` with read access to pull requests, checks and commit statuses.
-   The guard blocks when it cannot read them. It expects at least one passing
-   GitHub Actions check.
-4. Ask your agent to run `gh pr merge 1` and verify that it is blocked.
-   Merges must name the repository and commit, as
-   `gh pr merge NUMBER -R OWNER/REPO --squash --match-head-commit FULL_SHA`.
-
-### Upgrade to the frontend checks
-
-The update adds `.scaffold/web/`, the frontend rules and a `web-check` target.
-Nothing runs until the product adopts them, so plan one PR for it.
-
-1. Copy the dev dependencies and `overrides` from `starter/web/package.json`, and
-   `tsconfig.json`, `eslint.config.js`, `exceptions.json`, `playwright.config.ts`,
-   `vite.config.ts`, `CLAUDE.md`, `AGENTS.md` and `test/` from `starter/web/`.
-   Copy the last two lines of `starter/.gitignore`.
-2. Copy `starter/tools/contracts.sql` and `contracts.cjs`, list your browser roles
-   and run `make contracts`. The output moved to `web/src/shared/api/generated.ts`
-   and now includes commands.
-3. Move the code into `src/app`, `src/features/<name>` and `src/shared`. Then work through
-   what `make web-check` reports. Use `web/exceptions.json` for files you will fix later.
-4. Port the `setup`, `check` and `ci-approval-api-test` targets from the starter Makefile.
-   Adapt `test/journey.spec.ts` to your main journey.
-
-### Upgrade to the cloud stack, switches and local checks
-
-1. Copy `database/init/00-roles.sql` and `01-local.sql` over `00-local-roles.sql`, with your
-   own roles, and the two password variables in `compose.yaml`. Recreate local volumes or
-   leave them as they are. A project on pg_statecharts also needs `ltree`, which only the
-   administrator may create on Cloud SQL. Add `CREATE EXTENSION IF NOT EXISTS ltree WITH
-   SCHEMA public;` to `00-roles.sql` before its last line, and remove the lines that create
-   and drop `ltree` from `deploy/core.sql` and `revert/core.sql`.
-2. Append the `operations` change after `safety`, with its scripts and tests. New projects have
-   it built into `feature` and `delivery`, so copy the separate change from
-   [PR 17](https://github.com/bytetide-io/product-scaffold/pull/17/files).
-   Skip `claim_delivery` if you changed yours, but keep `recently_failed` and `paused`
-   in `delivery_metrics`, because the alerts read them. Take the worker's `report`.
-3. Copy `database/Dockerfile`, `database/.dockerignore`, `infra/` and the `images`, `tf-check`
-   and check targets of the Makefile. Existing Terraform roots can keep using the
-   `cloud-run` module alone. The new `product` module creates a new database and
-   does not import one.
-4. Copy `.githooks/`, `docs/decisions/`, the `audit` step in `ci.yml` and
-   `database/test/documentation.sql`, which fails until every table, view and API
-   command has a comment.
-
-### Add the planning skill
-
-Copy `starter/.claude/skills/new-project/`, `starter/tools/plan.cjs` and
-`starter/tools/plan.test.cjs`, with the `plan-check` target and the test line in
-`check` from the starter Makefile. Existing products can use it to plan a large
-new area. Leave the "not been planned yet" text out of their `CLAUDE.md`.
-
-### Workflow diagnostics upgrade
-
-[Read-only JSON commands](starter/README.md#diagnose-a-workflow) use the
-existing states, events and outbox. No telemetry service is required.
-Rebuild the CLI after updating. Products using the reference workflow should
-copy the diagnostics SQL under starter/tools, append the observability Sqitch
-change after authorization, and take its deploy, revert, verify and pgTAP scripts.
-Provision app_observer before deployment. For existing local Docker volumes
-apply only the new app_observer statements from the starter init script.
-For production use a restricted NOLOGIN group with separately managed
-operator access. Keep it separate from the API authenticator. Review log
-consumers when upgrading the Go binaries, as worker job and status fields
-are now delivery_id and provider_status, with provider_ms and ack_ms.

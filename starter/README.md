@@ -133,7 +133,8 @@ finance can finish in any order, and the item is approved once both have:
 ```
 
 - A parallel state has at least two parts, each a state with steps of its own. All parts start at once.
-- An event moves every part that accepts it. An event on the parallel state leaves all parts.
+- An event moves every part that accepts it. Put it on a step inside a part, or on the
+  parallel state to leave all parts. A part itself has no transitions.
 - A chart can reach at most 500 combinations. Parts that never wait for each other belong in separate workflows.
 
 The generator resolves groups and parallel parts, so an item always has one stored state.

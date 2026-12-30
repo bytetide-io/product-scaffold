@@ -16,8 +16,7 @@ WITH namespaces AS (
   SELECT p.*, substring(obj_description(p.oid, 'pg_proc') FROM 'Owner rights reviewed: .*') AS review,
     format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) AS label
   FROM pg_proc p JOIN namespaces n ON n.oid = p.pronamespace
-  WHERE n.nspname <> 'fsm'
-    AND NOT EXISTS (SELECT FROM extension_objects e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid)
+  WHERE NOT EXISTS (SELECT FROM extension_objects e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid)
 ), role_names AS (
   SELECT oid, rolname::text AS name FROM pg_roles UNION ALL SELECT 0, 'PUBLIC'
 ), lines AS (
@@ -61,7 +60,6 @@ WITH namespaces AS (
     ' using ' || regexp_replace(pg_get_expr(p.polqual, p.polrelid), '\s+', ' ', 'g'),
     ' check ' || regexp_replace(pg_get_expr(p.polwithcheck, p.polrelid), '\s+', ' ', 'g'))
   FROM pg_policy p JOIN relations c ON c.oid = p.polrelid
-  WHERE c.label !~ '^fsm\.'
   UNION ALL
   SELECT format('function %s: runs as %s, callable by %s%s', p.label,
     CASE WHEN p.prosecdef THEN pg_get_userbyid(p.proowner)::text ELSE 'caller' END,

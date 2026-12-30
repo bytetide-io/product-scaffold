@@ -1,7 +1,7 @@
 import { draw } from "./draw.js";
 
 const $ = (id) => document.getElementById(id);
-const hidden = new Set(["fsm", "workflow", "observability"]); // schemas left out of the picture
+const hidden = new Set(["workflow", "observability"]); // schemas left out of the picture
 let data;
 let scale = null; // null fits the diagram to the space available.
 let shownScale = 1;
@@ -85,7 +85,7 @@ function functionDetails(f) {
 function roleDetails(r) {
   const calls = data.functions.filter((f) => f.callable_by.includes(r.name) || f.callable_by.includes("PUBLIC"));
   const grants = data.relations.flatMap((rel) => rel.grants.filter((g) => [r.name, "PUBLIC"].includes(g.role)).map((g) => ({ rel, g })));
-  const owned = [...data.relations, ...data.functions].filter((x) => x.owner === r.name && x.schema !== "fsm");
+  const owned = [...data.relations, ...data.functions].filter((x) => x.owner === r.name);
   const reachable = (schema) => (r.schemas.includes(schema) ? null : h("span", { class: "quiet" }, ` (cannot open schema ${schema} itself)`));
   const members = data.roles.filter((x) => x.can_become.includes(r.name));
   return [
@@ -108,7 +108,7 @@ function chartDetails(c, stateId) {
   for (let at = state?.parent; at; at = c.states.find((s) => s.id === at).parent) around.push(at);
   const inside = c.states.filter((s) => state && s.parent === state.id);
   const stateLink = (name) => h("a", { href: `${href("chart", c.id)}/${encodeURIComponent(name)}` }, name);
-  const upgrades = (c.upgrades ?? []).filter((u) => !state || u.from === state.id);
+  const upgrades = (c.upgrades ?? []).filter((u) => !state || (c.active?.[u.from] ?? [u.from]).includes(state.id));
   const events = c.transitions.filter((t) => !state || t.from === state.id);
   return [
     h("h2", {}, state ? `${c.name}: ${state.id}` : `${c.name} ${c.version}`),

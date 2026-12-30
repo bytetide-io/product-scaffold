@@ -73,7 +73,7 @@ function parse(xml) {
   const canFinish = id => parallels.has(id) ? children(id).every(canFinish) : children(id).some(child => states.get(child))
   for (const e of edges) {
     check(states.has(e.target), 'Missing target ' + e.target)
-    check(e.from === e.target || !parallels.has(parents.get(e.from)),
+    check(!parallels.has(parents.get(e.from)),
       'Transition ' + e.event + ' leaves ' + e.from + ', which is active together with its neighbours. Put it on ' + parents.get(e.from))
     // An event that leaves a group belongs on the group, where every substate shares it.
     check(parents.get(e.from) === parents.get(e.target),
@@ -127,7 +127,7 @@ function flatten({initial, states, edges, parents, initials, parallels}) {
       transitions.push({from, event, to: name(next)})
       reached.set(name(next), next)
     }
-    check(reached.size <= 500, 'The parallel states allow more than 500 combinations. Split them into separate workflows')
+    check(!parallels.size || reached.size <= 500, 'The parallel states allow more than 500 combinations. Split them into separate workflows')
     check(accepted.length || ends(combination),
       'Nothing follows ' + from + '. Give it an event, say where the state around it leads when it finishes, or make it final')
   }

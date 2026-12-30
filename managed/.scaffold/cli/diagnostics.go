@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -19,7 +18,7 @@ var workflowName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,49}$`)
 var itemID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 func diagnosticArgs(args []string) ([]string, error) {
-	usage := errors.New("expected health | failures | inspect WORKFLOW | trace --item UUID (or --machine ID --shard ID in products on pg_statecharts) (optional --json)")
+	usage := errors.New("expected health | failures | inspect WORKFLOW | trace --item UUID (optional --json)")
 	if len(args) == 0 {
 		return nil, usage
 	}
@@ -28,7 +27,7 @@ func diagnosticArgs(args []string) ([]string, error) {
 	flags.SetOutput(io.Discard)
 	flags.Bool("json", false, "machine-readable output (default)")
 	var params []string
-	var item, machine, shard string
+	var item string
 	switch name {
 	case "health", "failures":
 	case "inspect":
@@ -39,26 +38,17 @@ func diagnosticArgs(args []string) ([]string, error) {
 		rest = rest[1:]
 	case "trace":
 		flags.StringVar(&item, "item", "", "item id")
-		flags.StringVar(&machine, "machine", "", "machine id")
-		flags.StringVar(&shard, "shard", "", "shard id")
 	default:
 		return nil, usage
 	}
 	if flags.Parse(rest) != nil || len(flags.Args()) != 0 {
 		return nil, usage
 	}
-	if name == "trace" && item != "" {
-		if !itemID.MatchString(item) || machine != "" || shard != "" {
+	if name == "trace" {
+		if !itemID.MatchString(item) {
 			return nil, usage
 		}
 		params = append(params, "-v", "item="+item)
-	} else if name == "trace" {
-		m, machineErr := strconv.ParseUint(machine, 10, 63)
-		s, shardErr := strconv.ParseUint(shard, 10, 63)
-		if machineErr != nil || shardErr != nil || m == 0 {
-			return nil, usage
-		}
-		params = append(params, "-v", fmt.Sprintf("machine=%d", m), "-v", fmt.Sprintf("shard=%d", s))
 	}
 	return params, nil
 }

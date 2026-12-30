@@ -48,7 +48,7 @@ function show(id) {
 }
 for (const b of document.querySelectorAll('[data-from]'))
   b.onclick = () => show(chart.next[trail.at(-1) + ' ' + b.dataset.event])
-document.querySelector('#reset').onclick = () => { trail.length = 0; show(chart.start) }
+document.querySelector('button#reset').onclick = () => { trail.length = 0; show(chart.start) }
 show(chart.start)
 </script></html>`)
   console.log('Open ' + file)
