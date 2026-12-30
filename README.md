@@ -135,7 +135,7 @@ agent misses an instruction.
 - [database/schema](starter/database/schema) holds one current file per table, view and
   function, so people and agents never rebuild the present from migration history.
   `make migration` writes the Sqitch change from an edited file. CI builds one database from
-  the files and one from the migrations and fails if anything differs, including owners,
+  the files and one from the migrations and fails if they differ, including in owners,
   grants and access rules.
 - `make ci` deploys, reverts and redeploys migrations in a disposable
   environment, then exercises the database, the HTTP API and one browser journey. Product teams add

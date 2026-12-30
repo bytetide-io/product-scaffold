@@ -180,20 +180,29 @@ file has its columns, indexes, access rules and grants. Read and edit these file
 migrations only record how existing databases get there.
 
 1. Edit the file, or add one at `database/schema/SCHEMA/NAME.sql`. Write it as if creating
-   the object now. Order does not matter. A command starts with `SET ROLE` and the role it
+   the object now, and name each object and role. Files are read in no particular order. A command starts with `SET ROLE` and the role it
    runs as. New schemas and their grants go in `schemas.sql`.
 2. Run `make migration NAME=add_due_date`. [sqiff](https://github.com/kronor-io/sqiff)
    drafts the SQL, and the scaffold adds the owners and column grants that sqiff leaves
-   out. It then runs the change and its undo script on a scratch database.
+   out. It then runs the scripts on scratch databases, never on your development database.
 3. Read the new files in `database/deploy` and `database/revert`. Each `hazard:` line says
    what could go wrong. Add what only you know, such as how to fill a new required column.
-4. Run `make up`, then `make schema-check`. `make ci` runs the same check, so the files
-   and the migrations cannot drift apart, even when you finish a migration by hand.
+   What the tool could not do is written there as `FINISH BY HAND`.
+4. Run `make up`, then `make schema-check`. `make ci` runs the same check, so it also
+   covers what you finish by hand.
+
+The check compares tables, columns, constraints, indexes, policies, triggers, rules, views,
+functions, types, sequences, comments, owners and grants. For rare kinds such as
+publications, operators and text search it only sees that they exist. Roles and their limits
+live in `database/init/00-roles.sql`, not here.
 
 A renamed column looks like a deleted one, so nothing is written until you add
-`RENAME=app.approval.title:headline`, or `DROP=yes` if the data should go. A step that
-cannot share a transaction, such as building an index while people keep writing, becomes
-a second change, `add_due_date_2`. Rows are not part of the schema. Write them in a migration.
+`RENAME=app.approval.title:headline`, or `DROP=yes` if the data should go. Conversions that
+can round or cut values, such as a time to a date, need `DROP=yes` too. Shortening text
+stops with an error if a value does not fit. A step that cannot share a transaction, such
+as building an index while people keep writing, becomes a second change, `add_due_date_2`,
+and what deletes data comes last. If a deployment fails halfway, the changes before the
+failed one stay. Fix the cause and deploy again. Rows are not part of the schema. Write them in a migration.
 
 ## Add a workflow
 

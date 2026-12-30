@@ -75,12 +75,106 @@ sqitch revert -y --to observability
 reset
 check
 
+# While an index builds between two parts of a deployment, every command must already have
+# its own role and every table its own grants. Otherwise a wrong tenant could get in.
+edit app/approval.sql 'title text NOT NULL,' 'title text NOT NULL UNIQUE,'
+edit api/review.sql 'p_request_key uuid)' "p_request_key uuid, p_note text DEFAULT NULL)"
+edit api/review.sql 'uuid, text, uuid)' 'uuid, text, uuid, text)'
+make migration NAME=window
+sqitch deploy --verify --to window
+sql <<'SQL'
+SELECT 1 / (pg_get_userbyid(proowner) = 'app_member_command')::int FROM pg_proc WHERE proname = 'review' AND pronamespace = 'api'::regnamespace;
+SQL
+sqitch deploy --verify
+check
+sqitch revert -y --to observability
+reset
+
+# Shortening text must stop on a value that is too long, never cut it.
+sql -c "UPDATE app.approval SET title = 'a very long title that matters' WHERE public_sample"
+edit app/approval.sql 'title text' 'title varchar(25)'
+make migration NAME=shorten
+refuse 'value too long' sqitch deploy --verify
+sql -c "SELECT 1 / (count(*) = 1)::int FROM app.approval WHERE title = 'a very long title that matters'"
+reset
+# A conversion that rounds needs a yes.
+edit app/approval.sql 'created_at timestamptz NOT NULL DEFAULT clock_timestamp()' 'created_at date NOT NULL DEFAULT current_date'
+refuse 'can round or cut existing values' make migration NAME=dates
+reset
+
+# Data goes last. If the index cannot be built, the old column is still there, and
+# deploying again works once the duplicates are gone.
+edit app/assignment.sql 'tenant_id uuid NOT NULL,' 'tenant_id uuid NOT NULL,
+  note text,'
+make migration NAME=note
+sqitch deploy --verify
+sql <<'SQL'
+INSERT INTO app.approval(title) VALUES ('twice'), ('twice');
+INSERT INTO app.assignment SELECT id, gen_random_uuid(), 'alex', 'keep me' FROM app.approval WHERE title = 'twice' LIMIT 1;
+SQL
+git add -A; git commit --quiet -m note
+edit app/assignment.sql '
+  note text,' ''
+edit app/approval.sql 'title text NOT NULL,' 'title text NOT NULL UNIQUE,'
+make migration NAME=swap DROP=yes
+refuse 'could not create unique index' sqitch deploy --verify
+sql -c "SELECT 1 / (count(*) = 1)::int FROM app.assignment WHERE note = 'keep me'"
+sql -c "UPDATE app.approval SET title = 'once' WHERE id IN (SELECT approval_id FROM app.assignment)"
+sqitch deploy --verify
+check
+sql -c "DELETE FROM app.assignment; DELETE FROM app.approval WHERE title IN ('once', 'twice')"
+sqitch revert -y --to observability
+reset
+
+# A step that needs a person is written into the new change, never into a merged one.
+edit app/feature.sql 'purpose text NOT NULL' 'owner_team text NOT NULL,
+  purpose text NOT NULL'
+refuse 'Finish database/deploy/team.sql by hand' make migration NAME=team
+grep -q 'FINISH BY HAND: table column app.feature.owner_team' database/deploy/team.sql
+git diff --quiet HEAD -- database/deploy database/revert database/verify
+reset
+
+# Composite types, quoted names and comments that look like headings or end a quote.
+echo 'CREATE TYPE app.money AS (amount int, currency text);' > database/schema/app/money.sql
+cat > database/schema/app/odd.sql <<'SQL'
+CREATE TABLE app."Odd Name" ("a.b" int, "it's" text);
+ALTER TABLE app."Odd Name" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app."Odd Name" FORCE ROW LEVEL SECURITY;
+CREATE POLICY odd_owner ON app."Odd Name" TO app_owner USING (true);
+GRANT SELECT ("a.b") ON app."Odd Name" TO app_member;
+COMMENT ON TABLE app."Odd Name" IS 'It''s $$ odd.
+
+-- table app.approval';
+SQL
+make migration NAME=odd
+sqitch deploy --verify
+check
+sqitch revert -y --to observability
+reset
+
+# Less access is a change too.
+edit app/approval_event.sql 'GRANT SELECT, INSERT (item_id' 'GRANT SELECT (item_id, request_key, to_state), INSERT (item_id'
+make migration NAME=tighten
+grep -q 'REVOKE SELECT ON app.approval_event FROM app_member_command' database/deploy/tighten.sql
+reset
+
+# Settings that sqiff ignores are still differences, and order never decides the result.
+echo 'CREATE RULE keep AS ON DELETE TO app.feature DO INSTEAD NOTHING;' >> database/schema/app/feature.sql
+refuse 'rule app.feature keep' check
+reset
+sql -c 'ALTER TABLE app.feature SET UNLOGGED'
+refuse 'relation app.feature: storage' check
+sql -c 'ALTER TABLE app.feature SET LOGGED'
+echo 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA app TO app_observer;' > database/schema/app/all.sql
+refuse 'ON ALL does not belong in a schema file' check
+reset
+
 # A renamed column looks like a dropped one. Ask, and write nothing until there is an answer.
 edit app/approval.sql 'title text' 'headline text'
 edit app/approval.sql '(id, title,' '(id, headline,'
 edit api/approvals.sql 'id, title,' 'id, headline AS title,'
 edit api/my_approvals.sql 'id, title,' 'id, headline AS title,'
-refuse 'This would delete data' make migration NAME=rename
+refuse 'This would delete or change existing data' make migration NAME=rename
 test -z "$(git status --porcelain database/deploy database/revert database/verify database/sqitch.plan)"
 make migration NAME=rename RENAME=app.approval.title:headline
 sqitch deploy --verify

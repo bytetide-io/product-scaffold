@@ -32,14 +32,17 @@ function psql(database, sql, { role, stop = true, single = false, allowFailure =
     ...(single ? ["-1"] : []), "-U", "postgres", "-d", database, "-f", "-"], sql, allowFailure);
 }
 
-const scratch = (name) => `scratch_${name}`;
+const run = `${Date.now().toString(36)}${process.pid.toString(36)}`;
+const scratch = (name) => `scratch_${run}_${name}`;
 const used = new Set();
 function create(name, options = `OWNER ${migrator}`) {
   const database = scratch(name);
-  psql("postgres", `SET client_min_messages = error;\nDROP DATABASE IF EXISTS ${database} WITH (FORCE);\nCREATE DATABASE ${database} ${options};`);
   used.add(database);
+  psql("postgres", `SET client_min_messages = error;\nDROP DATABASE IF EXISTS ${database} WITH (FORCE);\nCREATE DATABASE ${database} ${options};`);
   return database;
 }
+// Ctrl-C stops the Docker command that is running, which ends this script through fail.
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1));
 process.on("exit", () => {
   if (!used.size) return;
   spawnSync("docker", [...compose, "exec", "-T", "db", "psql", "-Xq", "-U", "postgres", "-d", "postgres", "-f", "-"],
@@ -52,6 +55,14 @@ function buildFromFiles() {
   const database = create("files");
   const files = readdirSync(root, { recursive: true }).filter((file) => file.endsWith(".sql")).sort();
   if (!files.length) fail(`${root} has no files`);
+  for (const file of files) {
+    const code = readFileSync(path.join(root, file), "utf8").replace(/\$(\w*)\$[\s\S]*?\$\1\$/g, "''").replace(/--.*$/gm, "");
+    const inOrder = file === "schemas.sql" ? /(?!)/ : /^\s*(ALTER DEFAULT PRIVILEGES)\b/im;
+    const banned = code.match(inOrder) ?? code.match(/^\s*(?:GRANT|REVOKE)\b[^;]*?\b(ON ALL)\b/im) ??
+      code.match(/^(RESET ROLE|SET LOCAL|DO|BEGIN(?=;)|COMMIT|INSERT|UPDATE|DELETE|TRUNCATE|COPY)\b/im);
+    if (banned) fail(`${root}/${file}: ${banned[1].toUpperCase()} does not belong in a schema file. ${/INSERT|UPDATE|DELETE|TRUNCATE|COPY/i.test(banned[1])
+      ? "Write rows in a migration." : /DEFAULT/i.test(banned[1]) ? "Put it in schemas.sql." : "Its result would depend on the order of the files. Name each object and role."}`);
+  }
   const settings = "SET search_path = pg_catalog, pg_temp;\nSET client_min_messages = warning;\n";
   const first = "schemas.sql";
   if (files.includes(first)) {
@@ -142,16 +153,71 @@ function describe(differences, from, to) {
   return differences.map((d) => `  ${d.key}\n    ${from}: ${show(d.from)}\n    ${to}: ${show(d.to)}`).join("\n");
 }
 
-/** Takes out what a recreated view has anyway: its owner's own rights, and the block that
- * clears rights nobody has. The comparison at the end would show it if one mattered. */
-const tidy = (sql) => sql.split("\n").filter((line) =>
-  !new RegExp(`^grant \\w+ on .* to ${owner};$`).test(line) && !/^do \$\$ declare g text; begin for g in .* end \$\$;$/.test(line)).join("\n");
+const identifier = String.raw`(?:"(?:[^"]|"")*"|[^".\s]+)`;
+const columnName = new RegExp(`^(${identifier}\\.${identifier})\\.(${identifier})$`);
+const schemaOf = (object) => object.match(new RegExp(`^${identifier}`))[0];
+
+/** Tells whether a line ends inside a quote, so SQL that looks like a heading is not one. */
+function quoteAfter(line, quote) {
+  for (let i = 0; i < line.length;) {
+    if (quote) {
+      if (quote === "E'" && line[i] === "\\") i += 2;
+      else if (line.startsWith(quote.slice(-quote.length + (quote === "E'" ? 1 : 0)), i)) { i += quote === "E'" ? 1 : quote.length; quote = null; }
+      else i += 1;
+      continue;
+    }
+    if (line.startsWith("--", i)) return null;
+    const open = line.slice(i).match(/^(?:\$\w*\$|[eE]'(?<!\w[eE]')|'|")/)?.[0];
+    if (open) { quote = /^e'/i.test(open) ? "E'" : open; i += open.length; } else i += 1;
+  }
+  return quote;
+}
+
+const text = /^(?:text|character varying(?:\(\d+\))?)$/;
+const integers = ["smallint", "integer", "bigint"];
+/** Can this conversion only succeed or stop with an error, and never round or cut a value? */
+function keepsValues(from, to, isEnum) {
+  const scale = (type) => type === "numeric" ? Infinity : Number(type.match(/^numeric\(\d+,(-?\d+)\)$/)?.[1] ?? NaN);
+  if (to === "text" || (text.test(to) && (text.test(from) || integers.includes(from) || from === "uuid"))) return true;
+  if (integers.includes(from)) return integers.includes(to) || scale(to) >= 0;
+  if (from.startsWith("numeric")) return scale(to) >= scale(from);
+  if (text.test(from)) return integers.includes(to) || to === "uuid" || isEnum;
+  return from === "date" && to.startsWith("timestamp");
+}
+
+/** Corrects what sqiff would get wrong on a table with rows. */
+function refine(step, current, target) {
+  let { sql } = step;
+  const hazards = [...step.hazards];
+  let losing = hazards.some((hazard) => /deletes data/.test(hazard)) || /^drop sequence /m.test(sql);
+  if (losing && !hazards.length) hazards.push("hazard: deletes data");
+  sql = sql.replace(/^(alter table (\S+) alter column (.+?) type (.+?)) using \3::\4;$/gm, (all, plain, relation, column, type) => {
+    const old = (current.get(`column ${relation}.${column}: type`)?.value ?? "").replace(/ NOT NULL$/, "");
+    if (!keepsValues(old, type, target.get(`type ${type}: definition`)?.value.startsWith("["))) {
+      losing = true;
+      hazards.push("hazard: can round or cut existing values");
+      return all;
+    }
+    // An explicit cast cuts long text to fit. Without one, PostgreSQL stops with an error.
+    return text.test(type) && type !== "text" ? `${plain};` : all;
+  });
+  // A build that failed leaves an invalid index. Remove it, so that deploying again works.
+  sql = sql.replace(/^do \$\$\nbegin\n {4}if exists \([\s\S]*?to_regclass\('((?:[^']|'')+)'\)[\s\S]*?\nend\n\$\$;\n*/m,
+    (_, index) => `drop index concurrently if exists ${index.replace(/''/g, "'")};\n`);
+  // A recreated view has its owner's own rights anyway, and nobody else's yet.
+  if (/^create (materialized )?view /m.test(sql)) {
+    sql = sql.split("\n").filter((line) => !new RegExp(`^grant \\w+ on table .* to ${owner};$`).test(line) &&
+      !/^do \$\$ declare g text; begin for g in .* end \$\$;$/.test(line)).join("\n");
+  }
+  return { ...step, sql, hazards, losing };
+}
 
 /** sqiff prints a heading, notes and SQL for each step. */
 function planSteps(from, to) {
   const url = (database) => `host=db user=postgres dbname=${database}`;
   const password = docker(["exec", "-T", "db", "printenv", "POSTGRES_PASSWORD"]).stdout.trim();
-  const output = docker(["run", "--rm", "-T", "-e", `PGPASSWORD=${password}`, "sqiff", "plan", "--exclude-schema", "sqitch", "--from", url(from), "--to", url(to)]).stdout;
+  const output = docker(["run", "--rm", "-T", "-e", `PGPASSWORD=${password}`, "sqiff", "plan", "--exclude-schema", "sqitch",
+    "--from", url(from), "--to", url(to)]).stdout;
   const steps = [];
   let quote = null;
   let blank = true;
@@ -160,53 +226,64 @@ function planSteps(from, to) {
     else if (!quote && steps.length && !steps.at(-1).sql && line.startsWith("-- ")) steps.at(-1).notes.push(line.slice(3));
     else if (steps.length) {
       steps.at(-1).sql += `${line}\n`;
-      for (const tag of line.match(/\$\w*\$/g) ?? []) quote = quote === tag ? null : quote ?? tag;
+      quote = quoteAfter(`${line}\n`, quote);
     }
     blank = line === "";
   }
-  return steps.map((step) => ({
+  const [current, target] = [facts(from), facts(to)];
+  return steps.map((step) => refine({
     heading: step.heading,
     hazards: step.notes.filter((note) => !["own transaction", "outside a transaction"].includes(note)),
     mode: step.notes.includes("outside a transaction") ? "none" : step.notes.includes("own transaction") ? "own" : "shared",
-    sql: tidy(step.sql.trim()),
-  })).filter((step) => step.sql)
-    // Fewer parts to deploy: first what fits in one transaction, then what cannot.
-    .sort((a, b) => ["shared", "own", "none"].indexOf(a.mode) - ["shared", "own", "none"].indexOf(b.mode));
+    sql: step.sql.trim(),
+  }, current, target)).filter((step) => step.sql);
 }
 
 const ownedKinds = { table: "TABLE", view: "VIEW", "materialized view": "MATERIALIZED VIEW", sequence: "SEQUENCE" };
-const letters = { r: "SELECT", a: "INSERT", w: "UPDATE", x: "REFERENCES" };
+const rights = {
+  relation: { r: "SELECT", a: "INSERT", w: "UPDATE", d: "DELETE", D: "TRUNCATE", x: "REFERENCES", t: "TRIGGER", m: "MAINTAIN", U: "USAGE" },
+  column: { r: "SELECT", a: "INSERT", w: "UPDATE", x: "REFERENCES" },
+  function: { X: "EXECUTE" },
+  schema: { U: "USAGE", C: "CREATE" },
+  type: { U: "USAGE" },
+};
 
-/** sqiff does not compare owners or the grants on single columns. */
-function missingSteps(from, to) {
-  const target = facts(to);
+/** What sqiff leaves out: owners, the grants on single columns, and some revokes. Only for
+ * objects that exist by now, so each part of a migration ends with the right access. */
+function missingSteps(from, to, part) {
+  const [current, target] = [facts(from), facts(to)];
+  const exists = { relation: "kind", column: "type", function: "definition", schema: "owner", type: "definition" };
   return compare(from, to).flatMap((d) => {
-    const step = (sql, as) => [{ heading: `-- ${d.kind} ${d.object}`, hazards: [], mode: "shared", sql, as }];
-    if (d.part === "owner" && d.to && d.from) {
-      const kind = d.kind === "relation" ? ownedKinds[target.get(`relation ${d.object}: kind`).value] : d.kind.toUpperCase();
-      if (!kind) return [];
-      const schema = d.kind === "schema" ? null : d.object.split(".")[0];
+    if (d.part !== part || !exists[d.kind]) return [];
+    const [now, later] = [current, target].map((map) => map.get(`${d.kind} ${d.object}: ${exists[d.kind]}`)?.value);
+    if (now === undefined || later === undefined) return [];
+    const relationKind = d.kind === "relation" ? ownedKinds[later] : undefined;
+    const kind = d.kind === "relation" ? relationKind : d.kind.toUpperCase();
+    if (!kind) return [];
+    const step = (sql, as) => [{ heading: `-- ${d.kind} ${d.object}`, hazards: [], mode: "shared", losing: false, sql, as }];
+    if (part === "owner") {
       const alter = `ALTER ${kind} ${d.object} OWNER TO ${d.to};`;
+      if (d.kind === "schema") return step(alter, migrator);
+      const schema = schemaOf(d.object);
       // The new owner needs CREATE for a moment. Most have it, and then nothing is granted.
-      const allowed = !schema || psql(from, `SELECT has_schema_privilege('${d.to}', '${schema}', 'CREATE');`).stdout.trim() === "t";
+      const allowed = psql(from, `SELECT has_schema_privilege('${d.to}', '${schema}', 'CREATE');`).stdout.trim() === "t";
       return step(allowed ? alter : `GRANT CREATE ON SCHEMA ${schema} TO ${d.to};\n${alter}\nREVOKE CREATE ON SCHEMA ${schema} FROM ${d.to};`, migrator);
     }
-    if (d.kind === "column" && d.part === "grants") {
-      const parse = (value) => new Set((value ?? "").split(", ").filter(Boolean).flatMap((entry) => {
-        const [, grantee, rights] = entry.match(/^(.*?)=([^/]*)\//);
-        return [...rights].filter((r) => letters[r]).map((r) => `${letters[r]} ${grantee || "PUBLIC"}`);
-      }));
-      const [has, wants] = [parse(d.from), parse(d.to)];
-      const dot = d.object.lastIndexOf(".");
-      const [relation, column] = [d.object.slice(0, dot), d.object.slice(dot + 1)];
-      const sql = (verb, word, list) => list.map((entry) => {
-        const [right, grantee] = entry.split(" ");
-        return `${verb} ${right} (${column}) ON ${relation} ${word} ${grantee};`;
-      });
-      const lines = [...sql("REVOKE", "FROM", [...has].filter((x) => !wants.has(x))), ...sql("GRANT", "TO", [...wants].filter((x) => !has.has(x)))];
-      return lines.length ? step(lines.join("\n")) : [];
-    }
-    return [];
+    if (/\*/.test(`${d.from}${d.to}`)) return []; // Grant options are rare. Write them by hand.
+    const parse = (value) => new Set((value ?? "").split(", ").filter(Boolean).flatMap((entry) => {
+      const [, grantee, letters] = entry.match(/^(.*?)=([^/]*)\//);
+      return [...letters].map((letter) => `${rights[d.kind][letter]} ${grantee || "PUBLIC"}`);
+    }));
+    const [has, wants] = [parse(d.from), parse(d.to)];
+    const [, relation, column] = d.kind === "column" ? d.object.match(columnName) : [];
+    const lines = (verb, word, list) => list.map((entry) => {
+      const [right, grantee] = entry.split(" ");
+      const on = d.kind === "column" ? `(${column}) ON ${relation}` : d.kind === "relation"
+        ? `ON ${relationKind === "SEQUENCE" ? "SEQUENCE " : ""}${d.object}` : `ON ${kind} ${d.object}`;
+      return `${verb} ${right} ${on} ${word} ${grantee};`;
+    });
+    const sql = [...lines("REVOKE", "FROM", [...has].filter((x) => !wants.has(x))), ...lines("GRANT", "TO", [...wants].filter((x) => !has.has(x)))];
+    return sql.length ? step(sql.join("\n")) : [];
   });
 }
 
@@ -222,7 +299,7 @@ function apply(database, steps) {
       let error;
       for (const role of roles) {
         const result = psql(database, step.sql, { role, single: step.mode !== "none", allowFailure: true });
-        if (result.status === 0) { done.push({ ...step, as: role }); error = null; break; }
+        if (result.status === 0) { done.push({ ...step, as: role, error: undefined }); error = null; break; }
         error ??= result.stderr;
       }
       if (error) failed.push({ ...step, error });
@@ -233,13 +310,47 @@ function apply(database, steps) {
   return { done, failed: [] };
 }
 
+/** Everything in one transaction comes first, with its owners and grants, so nobody gains
+ * access between two parts. Then what cannot share a transaction and may fail on existing
+ * rows. What loses data comes last, when nothing after it can fail. */
 function generate(from, to, renames = []) {
-  const before = apply(from, renames);
-  if (before.failed.length) fail(before.failed[0].error.trim());
-  const main = apply(from, planSteps(from, to));
-  const rest = apply(from, missingSteps(from, to));
-  const shared = main.done.findLastIndex((step) => step.mode === "shared") + 1;
-  return { steps: [...before.done, ...main.done.slice(0, shared), ...rest.done, ...main.done.slice(shared)], failed: [...main.failed, ...rest.failed] };
+  const start = apply(from, renames);
+  if (start.failed.length) fail(start.failed[0].error.trim());
+  const steps = start.done;
+  let pending = planSteps(from, to);
+  let refused = [];
+  const attempt = (wanted, one = false) => {
+    const chosen = pending.filter(wanted);
+    let done = [];
+    for (const group of one ? chosen.map((step) => [step]) : [chosen]) {
+      const result = apply(from, group);
+      for (const failure of result.failed) pending = pending.map((step) => (step.sql === failure.sql && step.heading === failure.heading ? { ...failure } : step));
+      done = result.done;
+      if (done.length) break;
+    }
+    if (!done.length) return false;
+    const names = new Set(done.map((step) => `${step.heading}\n${step.sql}`));
+    pending = pending.filter((step) => !names.has(`${step.heading}\n${step.sql}`));
+    steps.push(...done);
+    return true;
+  };
+  const complete = () => {
+    refused = [];
+    // Revoking a right on a table also takes it from its columns, so columns come last.
+    for (const [part, column] of [["owner", false], ["grants", false], ["grants", true]]) {
+      const { done, failed } = apply(from, missingSteps(from, to, part).filter((step) => step.heading.startsWith("-- column ") === column));
+      steps.push(...done);
+      refused.push(...failed);
+    }
+  };
+  complete();
+  for (;;) {
+    if (attempt((step) => step.mode === "shared" && !step.losing)) complete();
+    else if (attempt((step) => step.mode !== "shared" && !step.losing, true)) continue;
+    else if (attempt((step) => step.losing)) complete();
+    else break;
+  }
+  return { steps, failed: [...pending, ...refused] };
 }
 
 /** Migrations sign in as the migration role, so each step names the role it needs. */
@@ -249,7 +360,8 @@ function render(steps) {
   let role = migrator;
   const close = () => { if (open) sql += "COMMIT;\n"; open = null; };
   for (const step of steps) {
-    if (step.mode === "none" || step.mode === "own" || open !== "shared") {
+    if (step.error) step.as = role;
+    if (step.error && open) { /* Stays where it is, as a comment. */ } else if (step.mode === "none" || step.mode === "own" || open !== "shared") {
       close();
       if (step.mode !== "none") { sql += "BEGIN;\n"; open = step.mode; }
       role = migrator;
@@ -259,14 +371,19 @@ function render(steps) {
       sql += step.as === migrator ? "RESET ROLE;\n" : `SET LOCAL ROLE ${step.as};\n`;
       role = step.as;
     }
+    if (step.error) {
+      const lines = [`FINISH BY HAND: ${step.heading.slice(3)}`, ...step.error.trim().split("\n"), ...step.hazards, ...step.sql.split("\n")];
+      sql += `${lines.map((line) => `-- ${line}`).join("\n")}\n`;
+      continue;
+    }
     sql += `${step.heading}\n${step.hazards.map((hazard) => `-- ${hazard}\n`).join("")}${step.sql}\n`;
   }
   close();
   return sql;
 }
 
-/** Changes that need their own deployment step, such as building an index without
- * blocking writes, become Sqitch changes of their own. A failed one can then run again. */
+/** What cannot share a transaction, such as building an index without blocking writes,
+ * becomes a Sqitch change of its own, which can run again if it fails. */
 function units(steps) {
   const result = [];
   for (const step of steps) {
@@ -277,14 +394,16 @@ function units(steps) {
 }
 
 function verification(from, to) {
+  const target = facts(to);
   const lines = new Set();
+  const literal = (name) => `'${name.replace(/'/g, "''")}'`;
   for (const d of compare(from, to)) {
     if (d.to === undefined) continue;
     if (d.kind === "column") {
-      const dot = d.object.lastIndexOf(".");
-      lines.add(`SELECT ${d.object.slice(dot + 1)} FROM ${d.object.slice(0, dot)} WHERE false;`);
-    } else if (d.kind === "function") lines.add(`SELECT '${d.object.replace(/'/g, "''")}'::regprocedure;`);
-    else if (d.kind === "relation") lines.add(`SELECT '${d.object.replace(/'/g, "''")}'::regclass;`);
+      const [, relation, column] = d.object.match(columnName);
+      if (target.get(`relation ${relation}: kind`).value !== "c") lines.add(`SELECT ${column} FROM ${relation} WHERE false;`);
+    } else if (d.kind === "function") lines.add(`SELECT ${literal(d.object)}::regprocedure;`);
+    else if (d.kind === "relation") lines.add(`SELECT ${literal(d.object)}::regclass;`);
   }
   return `BEGIN;\n${[...lines].map((line) => `${line}\n`).join("")}ROLLBACK;\n`;
 }
@@ -319,17 +438,28 @@ function migration(name) {
   const renamesBack = pairs.toReversed().map(([relation, before, after]) => rename(relation, after, before));
   const work = create("work", `TEMPLATE ${old} OWNER ${migrator}`);
   const { steps, failed } = generate(work, files, renames);
-  const losing = [...steps, ...failed].filter((step) => step.hazards.some((hazard) => /deletes data/.test(hazard)));
+  const losing = [...steps, ...failed].filter((step) => step.losing);
   if (losing.length && process.env.DROP !== "yes") {
-    fail(`This would delete data:\n${losing.map((step) => step.heading.replace("-- ", "  ")).join("\n")}\n` +
-      "If a column was renamed, add RENAME=schema.table.old:new. If the data should go, add DROP=yes. Nothing was written.");
+    fail(`This would delete or change existing data:\n${losing.map((step) => `  ${step.heading.slice(3)}: ` +
+      `${step.hazards.find((hazard) => /deletes|round/.test(hazard)).replace("hazard: ", "")}`).join("\n")}\n` +
+      "If a column was renamed, add RENAME=schema.table.old:new. If the loss is intended, add DROP=yes. Nothing was written.");
+  }
+  const firstLoss = steps.findIndex((step) => step.losing);
+  if (firstLoss >= 0 && steps.slice(firstLoss).some((step) => step.mode !== "shared")) {
+    fail("This loses data and then does something that can still fail. Make two migrations: first add what is new, then remove what is old. Nothing was written.");
   }
 
   // Replay each part, and write an undo script that provably leads back to where it began.
   const parts = units(steps);
-  let previous = changes.at(-1);
+  if (failed.length) {
+    if (parts.at(-1)?.[0].mode !== "shared") parts.push([]);
+    parts.at(-1).push(...failed);
+  }
+  if (!parts.length) parts.push([]);
   const problems = [];
-  let state = create("state", `TEMPLATE ${old} OWNER ${migrator}`);
+  const written = [];
+  let previous = changes.at(-1);
+  const state = create("state", `TEMPLATE ${old} OWNER ${migrator}`);
   const git = (key, fallback) => {
     try { return execFileSync("git", ["config", key], { encoding: "utf8" }).trim() || fallback; } catch { return fallback; }
   };
@@ -337,24 +467,36 @@ function migration(name) {
   parts.forEach((part, index) => {
     const change = index ? `${name}_${index + 1}` : name;
     const start = create("start", `TEMPLATE ${state} OWNER ${migrator}`);
-    apply(state, part);
+    const deploy = render(part) || "BEGIN;\nCOMMIT;\n";
+    // The scripts themselves run here, signed in the way Sqitch does.
+    const deployed = psql(state, deploy, { role: migrator, allowFailure: true });
+    if (deployed.status !== 0) problems.push(`Finish database/deploy/${change}.sql by hand: ${deployed.stderr.trim()}`);
     const back = create("back", `TEMPLATE ${state} OWNER ${migrator}`);
     const undo = generate(back, start, index ? [] : renamesBack);
+    const revert = render([...undo.steps, ...undo.failed]) || "BEGIN;\nCOMMIT;\n";
+    const undone = create("undone", `TEMPLATE ${state} OWNER ${migrator}`);
+    const reverted = psql(undone, revert, { role: migrator, allowFailure: true });
     // PostgreSQL cannot make a checked constraint unchecked again. That is no loss.
-    const left = compare(back, start).filter((d) => !(d.kind === "constraint" && d.to === `${d.from} NOT VALID`));
-    if (left.length) problems.push(`Finish database/revert/${change}.sql by hand. It leaves:\n${describe(left, "after the revert", "before the change")}`);
-    writeFileSync(`database/deploy/${change}.sql`, render(part));
-    writeFileSync(`database/revert/${change}.sql`, render(undo.steps));
-    writeFileSync(`database/verify/${change}.sql`, verification(start, state));
+    const left = compare(undone, start).filter((d) => !(d.kind === "constraint" && d.to === `${d.from} NOT VALID`));
+    if (reverted.status !== 0 || left.length) {
+      problems.push(`Finish database/revert/${change}.sql by hand.\n${reverted.status ? `${reverted.stderr.trim()}\n` : ""}${describe(left, "after the revert", "before the change")}`);
+    }
+    const verify = verification(start, state);
+    const verified = psql(state, verify, { role: migrator, allowFailure: true });
+    if (verified.status !== 0) problems.push(`Finish database/verify/${change}.sql by hand: ${verified.stderr.trim()}`);
     const time = new Date().toISOString().replace(/\.\d+Z$/, "Z");
-    appendFileSync(planFile, `${change} [${previous}] ${time} ${planner} # ${name.replace(/_/g, " ")}\n`);
+    written.push({ change, deploy, revert, verify, line: `${change} [${previous}] ${time} ${planner} # ${name.replace(/_/g, " ")}\n` });
     previous = change;
-    console.log(`Wrote database/{deploy,revert,verify}/${change}.sql`);
   });
   const left = compare(state, files);
   if (left.length || failed.length) {
-    problems.unshift(`Finish database/deploy/${previous}.sql by hand.\n${failed.map((step) => `  ${step.heading.slice(3)}: ${step.error.trim().split("\n")[0]}\n`).join("")}` +
+    problems.unshift(`Finish database/deploy/${previous}.sql by hand.\n${failed.map((step) => `  ${step.heading.slice(3)}: ${(step.error ?? "").trim().split("\n")[0]}\n`).join("")}` +
       describe(left, "after the migration", "in the files"));
+  }
+  for (const file of written) {
+    for (const kind of ["deploy", "revert", "verify"]) writeFileSync(`database/${kind}/${file.change}.sql`, file[kind]);
+    appendFileSync(planFile, file.line);
+    console.log(`Wrote database/{deploy,revert,verify}/${file.change}.sql`);
   }
   const hazards = new Set(steps.flatMap((step) => step.hazards.map((hazard) => `  ${step.heading.slice(3)}: ${hazard.replace("hazard: ", "")}`)));
   if (hazards.size) console.log(`Read these before you merge:\n${[...hazards].join("\n")}`);

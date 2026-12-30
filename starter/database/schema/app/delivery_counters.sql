@@ -1,3 +1,5 @@
+-- The worker logs these totals every minute and the alerts in Terraform read the log.
+-- "failed" counts every failure ever, so alerts use "recently_failed".
 CREATE VIEW app.delivery_counters AS
 SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
   count(*) FILTER (WHERE status = 'pending' AND due_at <= statement_timestamp()) AS ready,
