@@ -19,6 +19,9 @@ const small = link({
   foreign_keys: [], charts: [],
   functions: [fn("a", "SELECT 1 FROM app.item_log -- app.item\n/* app.b() */"), fn("b", "SELECT app.a()")],
 });
+// Someone else's workflow.state is not a statechart.
+link({ relations: [{ id: "app.item", uses: [], triggers: [], columns: [] }], functions: [], charts: [],
+  foreign_keys: [{ from: "app.item", to: "workflow.state", columns: ["state_id"], references: ["id"] }] });
 assert.deepEqual(small.uses.map((u) => `${u.from} ${u.to} ${u.source}`), ["app.a() app.item_log inferred", "app.b() app.a() inferred"]);
 
 const json = execFileSync("make", ["-s", "explore-json"], { encoding: "utf8" });

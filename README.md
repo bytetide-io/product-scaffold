@@ -221,7 +221,8 @@ Makefile, example migrations, workflow configuration, and application code
 are copied only when creating a new project.
 
 The shared checks expect the starter's roles and permissions. Take them from
-`starter/database/init/00-roles.sql` and compare the grants that `make access` prints.
+`starter/database/init/00-roles.sql` and compare the grants. To list yours, copy the
+`access` target from `starter/Makefile` and review the `database/access.txt` it writes.
 Tests under `database/test/ci/` run only in the disposable stack and can commit changes.
 
 ## Choose when to update

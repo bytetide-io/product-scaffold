@@ -1,8 +1,8 @@
 BEGIN;
 SELECT plan(9);
 
--- Discover product schemas at test time. Sqitch owns its registry and the
--- statechart engine has its own table policies. Still check API access to both.
+-- Discover product schemas at test time. Sqitch owns its registry,
+-- which has no table policies. Still check API access to it.
 CREATE TEMP VIEW product_schemas AS
 SELECT oid, nspname FROM pg_namespace
 WHERE nspname !~ '^pg_' AND nspname <> 'information_schema';

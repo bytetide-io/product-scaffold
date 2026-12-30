@@ -35,7 +35,7 @@ export function link(catalog, files = []) {
     const fixedName = key.columns[key.references.indexOf("workflow")];
     const table = catalog.relations.find((r) => r.id === key.from);
     const fixed = table.columns.find((c) => c.name === fixedName);
-    const name = fixed.generated && /^'([^']+)'::text$/.exec(fixed.default ?? "")?.[1];
+    const name = fixed?.generated && /^'([^']+)'::text$/.exec(fixed.default ?? "")?.[1];
     if (name) chartOf.set(table.id, name);
   }
   // Recording an event in a table that follows workflow.transition moves the item it points to.
