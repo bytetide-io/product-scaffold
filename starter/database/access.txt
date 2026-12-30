@@ -31,6 +31,8 @@ policy app.delivery delivery_command: allow ALL to app_dispatcher_command using 
 policy app.delivery delivery_owner: allow ALL to app_owner using true
 policy app.delivery_attempt attempt_command: allow ALL to app_dispatcher_command using true
 policy app.delivery_attempt attempt_owner: allow ALL to app_owner using true
+policy app.feature feature_command: allow SELECT to app_dispatcher_command using true
+policy app.feature feature_owner: allow ALL to app_owner using true
 policy workflow.chart chart_owner: allow ALL to app_owner using true
 policy workflow.state state_owner: allow ALL to app_owner using true
 policy workflow.state state_read: allow SELECT to app_member, app_member_command using true
@@ -56,6 +58,8 @@ relation app.delivery_attempt: INSERT, SELECT, UPDATE to app_dispatcher_command
 relation app.delivery_attempt: owner app_owner, RLS forced
 relation app.delivery_counters: SELECT to app_dispatcher_command
 relation app.delivery_counters: owner app_owner, runs as owner. Owner rights reviewed: it returns totals only.
+relation app.feature: SELECT to app_dispatcher_command
+relation app.feature: owner app_owner, RLS forced
 relation observability.active_items: SELECT to app_observer
 relation observability.active_items: owner app_owner, runs as owner
 relation observability.deliveries: SELECT to app_observer

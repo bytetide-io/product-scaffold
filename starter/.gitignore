@@ -5,6 +5,7 @@ node_modules/
 dist/
 .terraform/
 *.tfstate*
+*.tfplan
 *.tfvars
 !*.tfvars.example
 .DS_Store

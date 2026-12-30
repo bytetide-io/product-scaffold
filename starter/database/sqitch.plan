@@ -5,5 +5,6 @@ core 2026-12-30T00:00:00Z Scaffold <scaffold@example.invalid> # Private schemas
 workflow [core] 2026-12-30T00:01:00Z Scaffold <scaffold@example.invalid> # Statecharts as tables, and the triggers that enforce them
 chart_approval_1_0_0 [workflow] 2026-12-30T00:02:00Z Scaffold <scaffold@example.invalid> # Generated from charts/approval-1.0.0.scxml
 approval [chart_approval_1_0_0] 2026-12-30T00:03:00Z Scaffold <scaffold@example.invalid> # Sample approvals that a reviewer decides
-delivery [approval] 2026-12-30T00:04:00Z Scaffold <scaffold@example.invalid> # Durable notifications after an approval
+feature [core] 2026-12-30T00:03:30Z Scaffold <scaffold@example.invalid> # Switches that need no deployment
+delivery [approval feature] 2026-12-30T00:04:00Z Scaffold <scaffold@example.invalid> # Durable notifications after an approval
 observability [delivery] 2026-12-30T00:05:00Z Scaffold <scaffold@example.invalid> # Read-only diagnostics for operators

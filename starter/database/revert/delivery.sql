@@ -12,4 +12,7 @@ DROP TRIGGER approval_delivery ON app.approval_event;
 DROP FUNCTION app.enqueue_approval();
 DROP VIEW app.delivery_counters;
 DROP TABLE app.delivery_attempt, app.delivery;
+DELETE FROM app.feature WHERE name = 'deliveries';
+REVOKE SELECT ON app.feature FROM app_dispatcher_command;
+DROP POLICY feature_command ON app.feature;
 COMMIT;

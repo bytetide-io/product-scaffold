@@ -54,6 +54,14 @@ CREATE POLICY attempt_command ON app.delivery_attempt TO app_dispatcher_command 
 GRANT SELECT, UPDATE ON app.delivery TO app_dispatcher_command;
 GRANT SELECT, INSERT, UPDATE ON app.delivery_attempt TO app_dispatcher_command;
 
+CREATE POLICY feature_command ON app.feature FOR SELECT TO app_dispatcher_command USING (true);
+GRANT SELECT ON app.feature TO app_dispatcher_command;
+INSERT INTO app.feature (name, enabled, purpose)
+VALUES ('deliveries', true, 'Send queued notifications. Turn off to pause the worker.');
+
+-- The worker logs these totals every minute and the alerts in Terraform read the log.
+-- "failed" counts every failure ever, so alerts use "recently_failed".
+CREATE INDEX delivery_attempt_ended ON app.delivery_attempt(ended_at);
 CREATE VIEW app.delivery_counters AS
 SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
   count(*) FILTER (WHERE status = 'pending' AND due_at <= statement_timestamp()) AS ready,
@@ -63,7 +71,10 @@ SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
   count(*) FILTER (WHERE status = 'sent') AS sent,
   coalesce(sum(greatest(attempts - 1, 0)), 0) AS retries,
   coalesce(extract(epoch FROM statement_timestamp() - min(created_at)
-    FILTER (WHERE status IN ('pending','leased'))), 0) AS oldest_seconds
+    FILTER (WHERE status IN ('pending','leased'))), 0) AS oldest_seconds,
+  (SELECT count(DISTINCT d.id) FROM app.delivery_attempt a JOIN app.delivery d ON d.id = a.delivery_id
+    WHERE a.ended_at > statement_timestamp() - interval '15 minutes' AND d.status = 'failed') AS recently_failed,
+  NOT EXISTS (SELECT FROM app.feature WHERE name = 'deliveries' AND enabled) AS paused
 FROM app.delivery;
 COMMENT ON VIEW app.delivery_counters IS
   'Queue totals for the worker and operators. Owner rights reviewed: it returns totals only.';
@@ -77,6 +88,10 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   job app.delivery%ROWTYPE;
 BEGIN
+  -- A missing switch counts as off.
+  IF NOT EXISTS (SELECT FROM app.feature WHERE name = 'deliveries' AND enabled) THEN
+    RETURN NULL;
+  END IF;
   LOOP
     SELECT * INTO job FROM app.delivery
     WHERE status IN ('pending','leased') AND due_at <= clock_timestamp()

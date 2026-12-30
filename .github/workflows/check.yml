@@ -35,8 +35,10 @@ jobs:
       - working-directory: /tmp/scaffold-example
         run: |
           make setup
-          sh "$GITHUB_WORKSPACE/tests/check-generated.sh"
+          make audit
           make tf-check
+          sh "$GITHUB_WORKSPACE/tests/check-cloud-database.sh"
+          sh "$GITHUB_WORKSPACE/tests/check-generated.sh"
   new-on-macos:
     runs-on: macos-latest
     env:

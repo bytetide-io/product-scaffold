@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -45,5 +47,39 @@ func TestLostAcknowledgment(t *testing.T) {
 	}
 	if _, err := w.once(context.Background()); err != nil || calls.Load() != 2 || reports.Load() != 2 {
 		t.Fatal("expected replay with same provider key and fresh lease")
+	}
+}
+
+// Terraform matches these exact fields, so renaming one would silence an alert.
+func TestQueueReport(t *testing.T) {
+	status := 200
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc/delivery_metrics" || r.Header.Get("Authorization") != "Bearer dispatcher" {
+			t.Error("unexpected request")
+		}
+		w.WriteHeader(status)
+		fmt.Fprint(w, `{"oldest_seconds":901,"recently_failed":2}`)
+	}))
+	defer s.Close()
+	var out bytes.Buffer
+	before := slog.Default()
+	defer slog.SetDefault(before)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+	w := worker{api: s.URL, token: "dispatcher", client: s.Client()}
+	if err := w.report(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var line struct {
+		Msg     string
+		Metrics map[string]float64
+	}
+	if err := json.Unmarshal(out.Bytes(), &line); err != nil || line.Msg != "queue" ||
+		line.Metrics["oldest_seconds"] != 901 || line.Metrics["recently_failed"] != 2 {
+		t.Fatalf("unexpected log line %s", out.String())
+	}
+	out.Reset()
+	status = 503
+	if w.report(context.Background()) == nil || bytes.Contains(out.Bytes(), []byte(`"msg":"queue"`)) {
+		t.Fatal("a failed report must not look like a healthy one")
 	}
 }

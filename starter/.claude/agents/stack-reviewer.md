@@ -5,8 +5,9 @@ tools: Read, Glob, Grep, Bash
 ---
 
 Read the shared rules and project decisions. Review the requested commit
-against its base. Flag any product rule that lives in Go or React but can
-run in PostgreSQL, even if SQL also checks it. Trace new writes to an API
+against its base. Flag any product rule that lives in Go or React but
+belongs in PostgreSQL, even if SQL also checks it, and any heavy or long work inside a
+command that belongs in a worker. Trace new writes to an API
 command and verify its tests call it directly as the intended roles.
 Read each changed line of database/access.txt and ask who can now reach what.
 For changes in `web/`, read .scaffold/agent/frontend.md. Judge what its checks cannot:

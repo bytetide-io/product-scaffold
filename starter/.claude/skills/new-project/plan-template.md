@@ -99,6 +99,8 @@ TODO For each lifecycle: the states, the events each state accepts and who sends
 
 **Data duties:** TODO personal data, retention, deletion, audit and the laws that apply
 
+**Misuse:** TODO the data or action most worth attacking, who would try, the worst that could happen, and the rule or limit that stops it
+
 **Outside services:** TODO each one, why it is needed, and what happens when it is slow, down or called twice
 
 **Running it:** TODO who gets told when it breaks, what they look at, and the monthly cost ceiling
