@@ -97,8 +97,10 @@ agent misses an instruction.
   database for missing row-level security, tables exposed through the API
   schema, and functions that anyone can execute. Privileged API commands must
   run as roles that own no tables, so row-level security still limits a command
-  that forgot its own check. They also check whether API
-  roles can access private schemas or write directly to tables or views.
+  that forgot its own check. A private function or view that lends a command its
+  owner's rights fails until its comment records why that is safe. They also check
+  whether API roles can access private schemas or write directly to tables or views,
+  and whether each API role limits how long a query may run and wait for a lock.
   New product schemas are discovered automatically. The RLS and function checks
   exclude PostgreSQL internals, extension members, Sqitch and the statechart
   engine. Keep product objects in their own schemas.
@@ -356,6 +358,25 @@ Tests still sign in as `postgres`.
    role with `ALTER FUNCTION ... OWNER TO`, in a new change once deployed.
 5. Run `make db-deploy access` and review the new owner and membership lines,
    including the `database: owner` line.
+
+### Upgrade to reviewed owner rights and time limits
+
+The shared checks now find three gaps that earlier releases let through. Existing
+products will fail `make ci` until they close them, so do it in the upgrade PR.
+
+1. A private function or view that runs as a table owner, and that a command can use,
+   skips row-level security. Check that each one the guardrail lists refuses the wrong
+   caller, then add `Owner rights reviewed: ` and the reason to its `COMMENT` in a new
+   change. If you retain the approval example, append the `safety` change with its scripts.
+2. Each role that PostgREST switches to needs `statement_timeout` and `lock_timeout`, and
+   the role that owns the database and runs migrations needs `lock_timeout`. Copy the
+   `ALTER ROLE` lines from the starter's init script and run them on existing local
+   volumes and on every shared database. Check your slowest requests against the limits
+   first. A cancelled request gets HTTP 500.
+3. Every view and command in `api` needs a database test whose name says who it turns
+   away, such as `api.review refuses a wrong tenant`. `make refusal-tests` lists the
+   missing ones while the development database runs.
+4. Run `make access` and review the reasons it now prints.
 
 ### Upgrade to the merge guard
 

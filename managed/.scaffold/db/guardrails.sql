@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(7);
+SELECT plan(9);
 
 -- Discover product schemas at test time. Sqitch owns its registry and the
 -- statechart engine has its own table policies. Still check API access to both.
@@ -104,5 +104,60 @@ SELECT is_empty($$
     )
   )
 $$, 'privileged functions run as roles limited by row-level security, never as the migration role');
+
+-- The check above covers functions in api. A command can also reach every row by
+-- calling a private function, or reading a private view, that runs as a table owner.
+-- Some of those are needed, so a person reviews each one and records why in its
+-- comment. make access prints the reason, so a new one shows up in the PR.
+SELECT is_empty($$
+  SELECT p.oid::regprocedure::text, o.rolname
+  FROM pg_proc p JOIN pg_temp.product_schemas n ON n.oid = p.pronamespace
+  JOIN pg_roles o ON o.oid = p.proowner
+  WHERE p.prosecdef AND n.nspname NOT IN ('fsm','sqitch') AND NOT EXISTS (
+    SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+      AND d.objid = p.oid AND d.deptype = 'e'
+  ) AND EXISTS (
+    SELECT FROM pg_class c JOIN pg_temp.product_schemas s ON s.oid = c.relnamespace
+    WHERE c.relkind IN ('r','p') AND pg_has_role(o.oid, c.relowner, 'MEMBER')
+  ) AND EXISTS (
+    SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+    WHERE a.grantee <> p.proowner AND a.privilege_type = 'EXECUTE'
+  ) AND coalesce(obj_description(p.oid, 'pg_proc'), '') !~ 'Owner rights reviewed: \S'
+  UNION ALL
+  SELECT c.oid::regclass::text, o.rolname
+  FROM pg_class c JOIN pg_temp.product_schemas n ON n.oid = c.relnamespace
+  JOIN pg_roles o ON o.oid = c.relowner
+  WHERE c.relkind IN ('v','m') AND n.nspname NOT IN ('fsm','sqitch')
+    AND NOT coalesce(c.reloptions @> ARRAY['security_invoker=true'], false)
+    AND NOT EXISTS (
+      SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+        AND d.objid = c.oid AND d.deptype = 'e'
+    ) AND EXISTS (
+      SELECT FROM pg_class t JOIN pg_temp.product_schemas s ON s.oid = t.relnamespace
+      WHERE t.relkind IN ('r','p') AND pg_has_role(o.oid, t.relowner, 'MEMBER')
+    ) AND EXISTS (
+      SELECT FROM (
+        SELECT oid FROM pg_temp.api_callers
+        UNION SELECT f.proowner FROM pg_proc f
+        WHERE f.pronamespace = 'api'::regnamespace AND f.prosecdef
+      ) reader WHERE reader.oid <> c.relowner AND has_any_column_privilege(reader.oid, c.oid, 'SELECT')
+    ) AND coalesce(obj_description(c.oid, 'pg_class'), '') !~ 'Owner rights reviewed: \S'
+$$, 'functions and views with a table owner''s rights check access themselves and say so in a comment starting "Owner rights reviewed:"');
+
+-- PostgREST applies the settings of the role it switches to, never those of the
+-- roles that one inherits from. Migrations sign in as the database owner. Without
+-- a lock limit, one that waits for a slow read makes every later request wait too.
+SELECT is_empty($$
+  SELECT r.rolname, setting
+  FROM pg_roles r CROSS JOIN unnest(ARRAY['statement_timeout','lock_timeout']) setting
+  WHERE (
+    (NOT r.rolcanlogin AND r.oid IN (SELECT oid FROM pg_temp.api_callers c
+      WHERE has_schema_privilege(c.oid, c.api_schema, 'USAGE')))
+    OR (setting = 'lock_timeout' AND r.rolcanlogin AND NOT r.rolsuper
+      AND r.oid = (SELECT datdba FROM pg_database WHERE datname = current_database()))
+  ) AND NOT EXISTS (
+    SELECT FROM unnest(r.rolconfig) config WHERE config ~ ('^' || setting || '=.*[1-9]')
+  )
+$$, 'API roles limit how long a statement runs and waits, and migrations limit how long they wait. Use ALTER ROLE ... SET');
 SELECT * FROM finish();
 ROLLBACK;
