@@ -6,6 +6,9 @@ services:
       POSTGRES_DB: starter
       AUTHENTICATOR_PASSWORD: local-postgrest-only
       MIGRATOR_PASSWORD: local-migrator-only
+      WORKER_PASSWORD: local-worker-only
+    ports:
+      - "127.0.0.1:${DB_PORT-5433}:5432"
     healthcheck:
       test: [CMD-SHELL, pg_isready -U postgres -d starter]
       interval: 2s

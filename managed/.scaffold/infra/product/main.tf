@@ -32,13 +32,14 @@ locals {
       PGRST_JWT_SECRET = { secret = var.secrets.api_jwt_key, version = "latest" }
     }
     worker = {
-      DISPATCHER_JWT = { secret = var.secrets.dispatcher_jwt, version = "latest" }
+      PGPASSWORD     = local.password.worker
       PROVIDER_TOKEN = { secret = var.secrets.provider_token, version = "latest" }
     }
     roles = {
       PGPASSWORD             = local.password.admin
       AUTHENTICATOR_PASSWORD = local.password.authenticator
       MIGRATOR_PASSWORD      = local.password.migrator
+      WORKER_PASSWORD        = local.password.worker
     }
     migrate = {
       PGPASSWORD = local.password.migrator
@@ -64,7 +65,7 @@ resource "google_secret_manager_secret_iam_member" "part" {
 }
 
 resource "google_project_iam_member" "database" {
-  for_each = toset(["api", "roles", "migrate"])
+  for_each = toset(["api", "worker", "roles", "migrate"])
   project  = var.project_id
   role     = "roles/cloudsql.client"
   member   = "serviceAccount:${google_service_account.part[each.key].email}"
@@ -73,13 +74,13 @@ resource "google_project_iam_member" "database" {
 # Terraform makes the passwords, hands them over and forgets them. They are
 # never in the state file or a plan.
 ephemeral "random_password" "database" {
-  for_each = toset(["admin", "authenticator", "migrator"])
+  for_each = toset(["admin", "authenticator", "migrator", "worker"])
   length   = 32
   special  = false
 }
 
 resource "google_secret_manager_secret" "password" {
-  for_each  = toset(["admin", "authenticator", "migrator"])
+  for_each  = toset(["admin", "authenticator", "migrator", "worker"])
   project   = var.project_id
   secret_id = "${var.name}-database-${each.key}"
   replication {
@@ -359,7 +360,9 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
 
       dynamic "env" {
         for_each = {
-          API_URL      = google_cloud_run_v2_service.api.uri
+          PGHOST       = "/cloudsql/${google_sql_database_instance.main.connection_name}"
+          PGDATABASE   = google_sql_database.main.name
+          PGUSER       = "app_worker"
           PROVIDER_URL = var.provider_url
         }
         content {
@@ -379,10 +382,20 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
           }
         }
       }
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
+      }
+    }
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.main.connection_name]
+      }
     }
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.part]
+  depends_on = [google_cloud_run_v2_job.migrate]
 }
 
 output "api_url" {

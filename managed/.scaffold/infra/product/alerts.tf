@@ -144,13 +144,13 @@ resource "google_monitoring_alert_policy" "database_busy" {
 }
 
 # The worker logs the queue every minute. PostgreSQL does the counting.
-resource "google_monitoring_alert_policy" "deliveries" {
+resource "google_monitoring_alert_policy" "jobs" {
   project               = var.project_id
-  display_name          = "${var.name}: notifications fail or wait"
+  display_name          = "${var.name}: background jobs fail or wait"
   combiner              = "OR"
   notification_channels = [google_monitoring_notification_channel.email.id]
   documentation {
-    content = "A notification failed for good, or one has waited over 15 minutes. If metrics.paused is true, someone turned deliveries off in app.feature. Otherwise read provider_status in the worker log and compare with the provider's records before sending anything again."
+    content = "A background job failed for good, or one has waited over 15 minutes since it was due. If metrics.paused is true, someone turned a kind of job off in app.feature. Otherwise find the job's kind and status in the worker log. If it calls another service, compare with that service's records before running it again."
   }
   conditions {
     display_name = "Failed recently, or waiting too long"
@@ -182,7 +182,7 @@ resource "google_monitoring_alert_policy" "worker_silent" {
   combiner              = "OR"
   notification_channels = [google_monitoring_notification_channel.email.id]
   documentation {
-    content = "The worker has not reported for 10 minutes, so no notifications go out. Nothing is lost, because they stay queued. Check that ${google_cloud_run_v2_worker_pool.worker.name} runs and that its DISPATCHER_JWT has not expired."
+    content = "The worker has not reported for 10 minutes, so no background jobs run. Nothing is lost, because they stay queued. Check that ${google_cloud_run_v2_worker_pool.worker.name} runs and can reach the database."
   }
   conditions {
     display_name = "No report from the worker"

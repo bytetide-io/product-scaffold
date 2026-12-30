@@ -7,7 +7,7 @@ One Terraform setup describes everything the product runs on:
 | Database | Cloud SQL, PostgreSQL 18 | Standby in another zone, daily backups and recovery to any minute |
 | Roles and migrations | Two Cloud Run jobs | Run during `terraform apply`, before the API and worker change |
 | API | PostgREST on Cloud Run | The release pinned in `.scaffold/images.env` |
-| Worker | Cloud Run worker pool | Sends queued notifications and reports on the queue |
+| Worker | Cloud Run worker pool | Runs background jobs and reports on the queue. It signs in to the database with its own restricted login |
 | Alerts | Cloud Monitoring | Email, listed below |
 | Gateway | Cloud Run | Optional HTTP service in Go, reachable only inside your network |
 
@@ -30,13 +30,12 @@ could read it. This policy is the second barrier.
    ```
 2. Create a Docker repository in Artifact Registry and a private bucket with versioning
    for the Terraform state. Add a `backend "gcs"` block to `main.tf`.
-3. Create three secrets and add a value to each. Pipe the value in, so it stays out of your
+3. Create two secrets and add a value to each. Pipe the value in, so it stays out of your
    shell history.
 
    | Secret | Holds |
    |---|---|
    | `product-api-jwt-key` | The key PostgREST verifies tokens with. Prefer your identity provider's public key |
-   | `product-dispatcher-jwt` | The worker's token, with role `app_dispatcher`. Note when it expires |
    | `product-provider-token` | The provider's credential |
 
    Terraform makes the database passwords itself. They go straight to Secret Manager and
@@ -66,8 +65,8 @@ If the first apply says that the metric for `worker-reports` does not exist, wai
 minutes and apply again. Google Cloud needs that long to show a new metric.
 
 **To undo a release,** deploy the previous worker and gateway digests. Keep the current database
-image and fix data or schema with a new change, because assignments and deliveries may
-exist by now. Pause `deliveries` first if the worker misbehaves.
+image and fix data or schema with a new change, because assignments and jobs may
+exist by now. If a kind of job misbehaves, turn off its switch in `app.feature` first.
 
 **Before launch, restore a backup** into a second instance and run the app against it. A
 backup nobody has restored is only a hope.
@@ -82,7 +81,7 @@ Each email says what to look at first. All limits are in `.scaffold/infra/produc
 | API requests fail | More than 2% of requests fail for five minutes |
 | API is slow | One in twenty requests takes over a second |
 | Database is overloaded | Processor or memory above 90% for ten minutes |
-| Notifications fail or wait | One failed for good, or one has waited over 15 minutes |
+| Background jobs fail or wait | One failed for good, or one has waited over 15 minutes since it was due |
 | Worker has stopped | No report for ten minutes. Jobs stay safe in the queue |
 
 Query Insights in the Cloud SQL console shows the slowest queries.

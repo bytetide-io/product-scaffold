@@ -143,7 +143,7 @@ test('generate a new version and reject drift', t => {
     fs.mkdirSync(path.join(cwd,dir),{recursive:true})
   const src = path.join(cwd,'charts/approval-2.0.0.scxml')
   fs.writeFileSync(src,xml)
-  fs.writeFileSync(path.join(cwd,'database/sqitch.plan'),'chart_approval_2_0_0 [delivery]\n')
+  fs.writeFileSync(path.join(cwd,'database/sqitch.plan'),'chart_approval_2_0_0 [approval]\n')
   const run = mode => execFileSync(process.execPath,[path.resolve('tools/charts.cjs'),mode],{cwd,stdio:'pipe'})
   run('generate')
   run('check')
@@ -152,7 +152,7 @@ test('generate a new version and reject drift', t => {
   assert.match(html,/data-event="approve">approve → approved/)
   assert.match(html,/"start":"pending"/)
   fs.writeFileSync(path.join(cwd,'charts/approval-3.0.0.scxml'),nested)
-  fs.appendFileSync(path.join(cwd,'database/sqitch.plan'),'chart_approval_3_0_0 [delivery]\n')
+  fs.appendFileSync(path.join(cwd,'database/sqitch.plan'),'chart_approval_3_0_0 [approval]\n')
   run('generate')
   run('check')
   run('preview')
@@ -162,7 +162,7 @@ test('generate a new version and reject drift', t => {
   assert.match(fs.readFileSync(path.join(cwd,'charts/approval-3.0.0.md'),'utf8'),
     / {4}state "review" as s_review \{\n {8}state "checking" as s_checking\n[^}]*\[\*\] --> s_checking\n/)
   fs.writeFileSync(path.join(cwd,'charts/approval-4.0.0.scxml'),parallel)
-  fs.appendFileSync(path.join(cwd,'database/sqitch.plan'),'chart_approval_4_0_0 [delivery]\n')
+  fs.appendFileSync(path.join(cwd,'database/sqitch.plan'),'chart_approval_4_0_0 [approval]\n')
   run('generate')
   run('check')
   assert.match(fs.readFileSync(path.join(cwd,'database/deploy/chart_approval_4_0_0.sql'),'utf8'),

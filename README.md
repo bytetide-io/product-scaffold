@@ -30,7 +30,7 @@ established rules as features, teams and AI models change.
    heavy or long work that would hold up the database.
 2. **Explicit statecharts.** When business rules or people decide the next
    step, define which events each state accepts and where they lead. Internal
-   mechanics such as delivery retries can use a constrained status column.
+   mechanics such as job retries can use a constrained status column.
 3. **Context efficiency.** Keep a domain's rules easy to find from its
    commands and tests. Link to the schema or statechart instead of copying
    it into a second specification that can drift.
@@ -257,7 +257,7 @@ planned against a stand-in in CI. It has not yet run against Google Cloud.
 
 From a generated project root, the built CLI supports these commands.
 
-- `scaffold inspect` shows the live approval schema, grants, workflows and delivery backlog after `make up`.
+- `scaffold inspect` shows the live approval schema, grants, workflows and job backlog after `make up`.
 - `scaffold diagrams` generates an offline interactive preview for each SCXML file.
 - `scaffold check` runs `make check` for Go and web checks.
 - `scaffold test` runs `make ci` including the disposable database and API tests.

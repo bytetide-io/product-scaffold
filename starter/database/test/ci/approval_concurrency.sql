@@ -123,11 +123,11 @@ SELECT is(status, 'INSERT 0 1', 'the second of two parallel parts is accepted to
 FROM dblink_get_result('upgrade') AS remote(status text);
 SELECT results_eq($$SELECT seq, event, to_state FROM app.approval_event WHERE item_id = current_setting('sample.parallel')::uuid ORDER BY seq$$,
   $$VALUES (1, 'legal_pass', 'legal_done+finance_open'), (2, 'finance_pass', 'approved')$$, 'both parts count and the item finishes');
-SELECT is((SELECT count(*) FROM app.delivery WHERE approval_id = current_setting('sample.parallel')::uuid), 1::bigint,
+SELECT is((SELECT count(*) FROM app.job WHERE item_id = current_setting('sample.parallel')::uuid), 1::bigint,
   'finishing in parallel queues one notification');
 -- The API tests that follow expect the chart and the queue as they were.
 SELECT dblink_exec('winner', command) IS NOT NULL FROM unnest(ARRAY[
-  format('DELETE FROM app.delivery WHERE approval_id IN (%L, %L)', current_setting('sample.busy'), current_setting('sample.parallel')),
+  format('DELETE FROM app.job WHERE item_id IN (%L, %L)', current_setting('sample.busy'), current_setting('sample.parallel')),
   'DELETE FROM app.approval WHERE title LIKE ''% during an upgrade''',
   'DELETE FROM workflow.transition WHERE to_version IN (''900.0.0'', ''901.0.0'')',
   'DELETE FROM workflow.state WHERE version IN (''900.0.0'', ''901.0.0'')',

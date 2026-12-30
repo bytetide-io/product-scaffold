@@ -39,10 +39,9 @@ variable "worker_image" {
 }
 
 variable "secrets" {
-  description = "IDs of existing secrets: the key that verifies API tokens, the worker's own token and the provider's credential."
+  description = "IDs of existing secrets: the key that verifies API tokens and the provider's credential."
   type = object({
     api_jwt_key    = string
-    dispatcher_jwt = string
     provider_token = string
   })
 }

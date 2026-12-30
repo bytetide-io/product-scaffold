@@ -58,7 +58,6 @@ module "product" {
   alert_email    = var.alert_email
   secrets = {
     api_jwt_key    = "product-api-jwt-key"
-    dispatcher_jwt = "product-dispatcher-jwt"
     provider_token = "product-provider-token"
   }
 }
