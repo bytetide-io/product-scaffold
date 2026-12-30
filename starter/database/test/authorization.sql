@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(13);
+SELECT plan(16);
 SELECT set_config('test.mine', id::text, true) FROM app.approval WHERE public_sample;
 SELECT set_config('test.other', id::text, true) FROM app.approval WHERE NOT public_sample;
 INSERT INTO app.assignment VALUES
@@ -25,7 +25,13 @@ GRANT EXECUTE ON FUNCTION api.careless_list(), api.careless_approve(uuid[]),
   api.careless_reset(), api.careless_engine() TO app_member;
 
 SET LOCAL ROLE app_member;
-SELECT is_empty('SELECT * FROM api.my_approvals', 'no claims, no approvals');
+SELECT is_empty('SELECT * FROM api.my_approvals', 'api.my_approvals hides everything without claims');
+SELECT throws_ok($$SELECT api.review(current_setting('test.mine')::uuid, 'approve', gen_random_uuid())$$,
+  'PT403', 'review unavailable', 'api.review refuses missing claims');
+SELECT throws_ok($$SELECT api.finish_delivery(gen_random_uuid(), gen_random_uuid(), 200)$$,
+  '42501', 'permission denied for function finish_delivery', 'api.finish_delivery refuses a reviewer');
+SELECT throws_ok('SELECT api.delivery_metrics()',
+  '42501', 'permission denied for function delivery_metrics', 'api.delivery_metrics refuses a reviewer');
 SELECT is_empty('SELECT * FROM api.careless_list()', 'a careless command returns nothing without claims');
 SET LOCAL request.jwt.claims = '{"sub":"alex","tenant":"not-a-uuid"}';
 SELECT is_empty('SELECT * FROM api.my_approvals', 'a malformed tenant matches nothing');

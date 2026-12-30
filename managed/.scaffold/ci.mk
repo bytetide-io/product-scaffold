@@ -24,7 +24,7 @@ ci db-roundtrip:
 		if [ -n "$(CI_DB_CHECK_TARGET)" ]; then \
 			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= $(CI_DB_CHECK_TARGET); \
 		fi; \
-		$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= db-test; \
+		$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= db-test refusal-tests; \
 		if [ -n "$(wildcard database/test/ci/*.sql)" ]; then \
 			compose exec -T db sh -ec 'pg_prove -U postgres -d starter /tests/ci/*.sql'; \
 		fi; \
@@ -34,6 +34,21 @@ ci db-roundtrip:
 			compose up -d api; \
 			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= api-test; \
 		fi; \
+	fi
+
+# Every API view and command needs a database test, named after it, that proves who
+# it turns away. db-test runs them. This only finds the missing ones.
+.PHONY: refusal-tests
+refusal-tests:
+	@set -eu; missing=; \
+	names=$$($(COMPOSE) exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d starter < .scaffold/db/api-names.sql); \
+	for name in $$names; do \
+		grep -rqE "api\.$$name (refuses|hides) " database/test || missing="$$missing api.$$name"; \
+	done; \
+	if [ -n "$$missing" ]; then \
+		echo "No refusal test for:$$missing" >&2; \
+		echo "Add a test in database/test named 'api.NAME refuses a wrong tenant', or 'api.NAME hides ...' for a view." >&2; \
+		exit 1; \
 	fi
 
 # The frontend rules come from this release. A product records exceptions in

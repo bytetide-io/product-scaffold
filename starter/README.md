@@ -120,6 +120,23 @@ event goes through `app.transition_approval`, which checks the assignment. Run
 `make access` after changing roles, grants, policies or functions, then review
 the difference in `database/access.txt`. CI fails if you skip it.
 
+A function or view that lends a command its owner's rights is not limited by row-level
+security. CI refuses one until its comment says why it is safe. `database/access.txt`
+prints that reason for the reviewer. CI also asks for a test per view and command that
+names who it turns away, such as `api.review refuses a wrong tenant`.
+
+## Limit slow requests
+
+One slow query can hold every API connection. `database/init/00-local-roles.sql` therefore
+limits each role: 2 seconds for anonymous requests and 5 for signed-in ones, with less for
+waiting on a lock. PostgREST answers HTTP 500 when it cancels a request, and nothing
+changes. Migrations wait at most 3 seconds for a lock, because every later request on that
+table waits behind them. If `make db-deploy` stops on a lock timeout, run it again.
+
+That script only runs in Docker. Set the same limits on the roles you provision for
+production. They limit the time of each request, not the number of requests. Put a proxy
+with a rate limit in front of PostgREST before you open it to the internet.
+
 ## Deliver an approval notification
 
 PostgREST accepts signed JWTs when PGRST_JWT_SECRET is set before starting the API.

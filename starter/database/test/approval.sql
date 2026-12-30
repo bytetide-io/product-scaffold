@@ -4,7 +4,7 @@ INSERT INTO app.assignment SELECT id, '00000000-0000-0000-0000-000000000001', 'a
 SELECT set_config('sample.approval', (SELECT id::text FROM api.approvals WHERE title = 'Review the project brief'), true) IS NOT NULL;
 SELECT set_config('sample.private', (SELECT id::text FROM app.approval WHERE NOT public_sample), true) IS NOT NULL;
 SET LOCAL ROLE app_anon;
-SELECT results_eq('SELECT title FROM api.approvals', ARRAY['Review the project brief'], 'anonymous users see only the public fixture');
+SELECT results_eq('SELECT title FROM api.approvals', ARRAY['Review the project brief'], 'api.approvals hides private approvals');
 SELECT throws_ok(
   $$SELECT app.approval_machine_state(1, 1)$$,
   '42501', 'permission denied for schema app', 'private helpers are inaccessible');

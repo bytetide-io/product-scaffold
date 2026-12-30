@@ -7,12 +7,14 @@ WITH namespaces AS (
 ), extension_objects AS (
   SELECT classid, objid FROM pg_depend WHERE deptype = 'e'
 ), relations AS (
-  SELECT c.*, format('%I.%I', n.nspname, c.relname) AS label
+  SELECT c.*, substring(obj_description(c.oid, 'pg_class') FROM 'Owner rights reviewed: .*') AS review,
+    format('%I.%I', n.nspname, c.relname) AS label
   FROM pg_class c JOIN namespaces n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r','p','v','m','f')
     AND NOT EXISTS (SELECT FROM extension_objects e WHERE e.classid = 'pg_class'::regclass AND e.objid = c.oid)
 ), functions AS (
-  SELECT p.*, format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) AS label
+  SELECT p.*, substring(obj_description(p.oid, 'pg_proc') FROM 'Owner rights reviewed: .*') AS review,
+    format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) AS label
   FROM pg_proc p JOIN namespaces n ON n.oid = p.pronamespace
   WHERE n.nspname <> 'fsm'
     AND NOT EXISTS (SELECT FROM extension_objects e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid)
@@ -35,10 +37,11 @@ WITH namespaces AS (
   JOIN role_names g ON g.oid = a.grantee
   WHERE a.grantee <> n.nspowner GROUP BY n.nspname, g.name
   UNION ALL
-  SELECT format('relation %s: owner %s%s', c.label, pg_get_userbyid(c.relowner),
+  SELECT format('relation %s: owner %s%s%s', c.label, pg_get_userbyid(c.relowner),
     CASE WHEN c.relkind IN ('r','p') THEN CASE WHEN c.relrowsecurity AND c.relforcerowsecurity THEN ', RLS forced'
       WHEN c.relrowsecurity THEN ', RLS not forced' ELSE ', no RLS' END
-      WHEN c.reloptions @> ARRAY['security_invoker=true'] THEN ', runs as caller' ELSE ', runs as owner' END)
+      WHEN c.reloptions @> ARRAY['security_invoker=true'] THEN ', runs as caller' ELSE ', runs as owner' END,
+    '. ' || regexp_replace(c.review, '\s+', ' ', 'g'))
   FROM relations c
   UNION ALL
   SELECT format('relation %s: %s to %s', c.label, string_agg(a.privilege_type, ', ' ORDER BY a.privilege_type), g.name)
@@ -60,11 +63,12 @@ WITH namespaces AS (
   FROM pg_policy p JOIN relations c ON c.oid = p.polrelid
   WHERE c.label !~ '^fsm\.'
   UNION ALL
-  SELECT format('function %s: runs as %s, callable by %s', p.label,
+  SELECT format('function %s: runs as %s, callable by %s%s', p.label,
     CASE WHEN p.prosecdef THEN pg_get_userbyid(p.proowner)::text ELSE 'caller' END,
     coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.name)
       FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a JOIN role_names g ON g.oid = a.grantee
-      WHERE a.privilege_type = 'EXECUTE' AND a.grantee <> p.proowner), 'owner only'))
+      WHERE a.privilege_type = 'EXECUTE' AND a.grantee <> p.proowner), 'owner only'),
+    '. ' || regexp_replace(p.review, '\s+', ' ', 'g'))
   FROM functions p
 )
 SELECT line FROM lines ORDER BY line COLLATE "C";

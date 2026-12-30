@@ -101,6 +101,47 @@ if ! echo "$report" | grep -qF '("forgotten.read()",app_migrator)'; then
   exit 1
 fi
 
+# A command stays limited by row-level security only if nothing it calls or reads
+# hands it the table owner's rights. A role without time limits can block the rest.
+report=$(sql <<'SQL'
+BEGIN;
+SET LOCAL ROLE app_owner;
+CREATE FUNCTION app.careless_rename(p_id uuid, p_title text) RETURNS void LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS 'UPDATE app.approval SET title = p_title WHERE id = p_id';
+GRANT EXECUTE ON FUNCTION app.careless_rename(uuid, text) TO app_member_command;
+CREATE VIEW app.careless_view AS SELECT title FROM app.approval;
+GRANT SELECT ON app.careless_view TO app_member_command;
+CREATE VIEW app.careless_delete AS SELECT id FROM app.approval;
+GRANT DELETE ON app.careless_delete TO app_member_command;
+CREATE FUNCTION app.careless_trigger() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS 'BEGIN UPDATE app.approval SET title = NEW.title WHERE id = NEW.id; RETURN NEW; END';
+CREATE TABLE app.careless_write (id uuid, title text);
+CREATE TRIGGER careless BEFORE INSERT ON app.careless_write FOR EACH ROW EXECUTE FUNCTION app.careless_trigger();
+GRANT INSERT (id, title) ON app.careless_write TO app_member_command;
+RESET ROLE;
+ALTER ROLE app_member RESET lock_timeout;
+ALTER ROLE app_anon SET statement_timeout = 0;
+ALTER ROLE app_migrator RESET lock_timeout;
+COMMIT;
+\i /guardrails.sql
+DROP VIEW app.careless_view, app.careless_delete;
+DROP TABLE app.careless_write;
+DROP FUNCTION app.careless_trigger();
+DROP FUNCTION app.careless_rename(uuid, text);
+ALTER ROLE app_member SET lock_timeout = '1s';
+ALTER ROLE app_anon SET statement_timeout = '2s';
+ALTER ROLE app_migrator SET lock_timeout = '3s';
+SQL
+)
+for found in '"app.careless_rename(uuid,text)",app_owner' 'app.careless_view,app_owner' 'app.careless_delete,app_owner' '"app.careless_trigger()",app_owner' \
+  'app_member,lock_timeout' 'app_anon,statement_timeout' 'app_migrator,lock_timeout'; do
+  if ! echo "$report" | grep -qF "($found)"; then
+    echo "$report" >&2
+    echo "Expected the guardrails to report $found" >&2
+    exit 1
+  fi
+done
+
 # The same changes must show up as a reviewable permission difference.
 if report=$(make access-check COMPOSE_PROJECT_NAME="$project" 2>&1) ||
   ! echo "$report" | grep -q '^+function api.unrestricted(): runs as app_owner'; then
@@ -108,6 +149,14 @@ if report=$(make access-check COMPOSE_PROJECT_NAME="$project" 2>&1) ||
   exit 1
 fi
 sql -c 'DROP FUNCTION api.unrestricted()'
+
+# A command nobody proved to turn a caller away is named.
+migrate -c "SET ROLE app_owner; CREATE FUNCTION api.untested() RETURNS int LANGUAGE sql AS 'SELECT 1'; GRANT EXECUTE ON FUNCTION api.untested() TO app_member; CREATE VIEW api.untested_view AS SELECT 1 AS one; GRANT SELECT (one) ON api.untested_view TO app_member"
+if report=$(make refusal-tests COMPOSE_PROJECT_NAME="$project" 2>&1) || ! echo "$report" | grep -q 'No refusal test for: api.untested api.untested_view$'; then
+  echo "Expected a missing refusal test to be reported. $report" >&2
+  exit 1
+fi
+migrate -c 'DROP FUNCTION api.untested(); DROP VIEW api.untested_view'
 
 # Weakened shared checks must fail before any of them run.
 cp .scaffold/db/guardrails.sql "${TMPDIR:-/tmp}/$project.sql"
