@@ -172,13 +172,17 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   remains boolean;
 BEGIN
-  EXECUTE format('SELECT EXISTS (SELECT FROM %s WHERE id = $1)', TG_ARGV[0]) INTO remains USING OLD.item_id;
-  IF TG_OP = 'UPDATE' OR remains THEN
+  IF TG_OP = 'DELETE' THEN
+    EXECUTE format('SELECT EXISTS (SELECT FROM %s WHERE id = $1)', TG_ARGV[0]) INTO remains USING OLD.item_id;
+  END IF;
+  IF remains IS NOT FALSE THEN
     RAISE EXCEPTION 'the history of an item cannot change' USING ERRCODE = '55000';
   END IF;
   RETURN OLD;
 END;
 $$;
+COMMENT ON FUNCTION workflow.start_item() IS
+  'Puts a new item in the first state. Owner rights reviewed: it reads only statechart definitions.';
 COMMENT ON FUNCTION workflow.keep_event() IS
   'Refuses to change history. Owner rights reviewed: it only looks up whether the item still exists.';
 COMMENT ON FUNCTION workflow.lock_item() IS
@@ -210,6 +214,8 @@ BEGIN
     FOR EACH ROW EXECUTE FUNCTION workflow.resolve_event(%L, %L)', p_event, p_item, p_workflow);
   EXECUTE format('CREATE TRIGGER _workflow_keep BEFORE UPDATE OR DELETE ON %s
     FOR EACH ROW EXECUTE FUNCTION workflow.keep_event(%L)', p_event, p_item);
+  EXECUTE format('CREATE TRIGGER _workflow_keep_all BEFORE TRUNCATE ON %s
+    FOR EACH STATEMENT EXECUTE FUNCTION workflow.keep_event(%L)', p_event, p_item);
   -- PostgreSQL runs triggers by name. This one sorts first, so yours find the item moved.
   EXECUTE format('CREATE TRIGGER _workflow_move AFTER INSERT ON %s
     FOR EACH ROW EXECUTE FUNCTION workflow.move_item(%L)', p_event, p_item);

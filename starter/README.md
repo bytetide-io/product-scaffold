@@ -152,7 +152,10 @@ the right foreign keys. Then:
 - Give a new command role `USAGE` on `workflow`, a policy and `SELECT` on `workflow.transition`,
   and only the grants that app_member_command has.
 - A command is one insert and one select, as in `api.review`. Side effects such as a delivery
-  start from an AFTER trigger on the event table.
+  start from an AFTER trigger on the event table. PostgreSQL runs triggers by name, so begin the
+  name with a letter to run after the item has moved.
+- To erase an item, first delete what else points to it, such as its assignment and deliveries.
+  Then delete the item, which takes its history along. History cannot be edited or deleted alone.
 - Add the workflow to `observability.items` and `observability.item_events` in a new change.
 
 After `make up`, use `make inspect` for commands, grants, transitions, jobs and tests.

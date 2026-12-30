@@ -1,7 +1,7 @@
 BEGIN;
 -- The rules every workflow gets from workflow.attach, shown with approvals on a chart
 -- that has substates. Copy the approach for your own workflow, not these cases.
-SELECT plan(27);
+SELECT plan(28);
 INSERT INTO workflow.chart VALUES ('approval', '10.0.0'), ('approval', '9.0.0');
 INSERT INTO workflow.state VALUES
   ('approval', '10.0.0', 'checking', '{review,checking}', true, false),
@@ -65,6 +65,8 @@ SELECT throws_ok($$UPDATE app.approval_event SET at = now() - interval '1 year'$
   '55000', 'the history of an item cannot change', 'the history cannot be edited');
 SELECT throws_ok($$DELETE FROM app.approval_event$$,
   '55000', 'the history of an item cannot change', 'or removed');
+SELECT throws_ok($$TRUNCATE app.approval_event CASCADE$$,
+  '55000', 'the history of an item cannot change', 'or emptied');
 SELECT lives_ok($$UPDATE app.approval SET title = 'Renamed' WHERE title = 'New'$$, 'other columns can change');
 SELECT throws_ok($$DELETE FROM workflow.transition WHERE (version, event) = ('10.0.0', 'pass')$$,
   '23503', NULL, 'a transition in the history cannot be removed');

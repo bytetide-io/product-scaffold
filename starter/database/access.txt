@@ -12,7 +12,7 @@ function workflow.keep_event(): runs as app_owner, callable by owner only. Owner
 function workflow.lock_item(): runs as app_owner, callable by owner only. Owner rights reviewed: it changes and returns nothing, and resolve_event checks access next.
 function workflow.move_item(): runs as app_owner, callable by owner only. Owner rights reviewed: resolve_event has checked access and chosen the state.
 function workflow.resolve_event(): runs as caller, callable by owner only
-function workflow.start_item(): runs as app_owner, callable by owner only
+function workflow.start_item(): runs as app_owner, callable by owner only. Owner rights reviewed: it reads only statechart definitions.
 member api_authenticator can become app_anon
 member api_authenticator can become app_dispatcher
 member api_authenticator can become app_member

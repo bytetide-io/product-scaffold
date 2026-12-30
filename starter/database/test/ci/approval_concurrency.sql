@@ -74,7 +74,8 @@ BEGIN
   PERFORM dblink_exec('winner', format('INSERT INTO app.approval_event(item_id, request_key, event) VALUES (%L, gen_random_uuid(), ''approve'')', busy));
   PERFORM dblink_send_query('upgrade', 'INSERT INTO app.approval_event(item_id, request_key, event)
     SELECT id, gen_random_uuid(), ''upgrade.900.0.0'' FROM (
-      SELECT id FROM app.approval WHERE (version, state) = (''1.0.0'', ''pending'') FOR UPDATE) running');
+      SELECT id FROM app.approval WHERE (version, state) = (''1.0.0'', ''pending'')
+        AND title LIKE ''% during an upgrade'' FOR UPDATE) running');
   WHILE cardinality(pg_blocking_pids((SELECT pid FROM sessions WHERE client = 'upgrade'))) = 0 LOOP
     IF clock_timestamp() >= deadline THEN RAISE EXCEPTION 'the upgrade did not wait'; END IF;
     PERFORM pg_sleep(0.01);
@@ -86,6 +87,13 @@ SELECT * FROM dblink_get_result('upgrade') AS remote(status text);
 SELECT is((SELECT version || ' ' || state FROM app.approval WHERE id = current_setting('sample.busy')::uuid), '1.0.0 approved',
   'an upgrade leaves out an item that was finished meanwhile');
 SELECT is((SELECT version FROM app.approval WHERE title = 'Quiet during an upgrade'), '900.0.0', 'and still moves the others');
+-- The API tests that follow expect the chart and the queue as they were.
+SELECT dblink_exec('winner', command) IS NOT NULL FROM unnest(ARRAY[
+  format('DELETE FROM app.delivery WHERE approval_id = %L', current_setting('sample.busy')),
+  'DELETE FROM app.approval WHERE title LIKE ''% during an upgrade''',
+  'DELETE FROM workflow.transition WHERE to_version = ''900.0.0''',
+  'DELETE FROM workflow.state WHERE version = ''900.0.0''',
+  'DELETE FROM workflow.chart WHERE version = ''900.0.0''']) command;
 SELECT dblink_disconnect(client) = 'OK' FROM sessions;
 SELECT * FROM finish();
 ROLLBACK;

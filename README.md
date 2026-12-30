@@ -64,8 +64,8 @@ rows. An approval can move from `pending` to `approved`, and `approved` is final
 Recording the event is the only way to move the approval. The command role can insert an
 event and nothing else. [Shared triggers](starter/database/deploy/workflow.sql) lock the
 approval, check that the caller may see it, look up the transition and move it. Even the
-table owner cannot change the state without an event, or edit the history. To erase an
-item, delete it, and its history goes with it.
+table owner cannot change the state without an event, or edit the history. Erasing
+an item erases its history too.
 [Tests](starter/database/test/workflow.sql) try to get around each of these.
 
 Suppose the database commits the approval but the client loses the response.
