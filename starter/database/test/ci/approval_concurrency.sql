@@ -1,7 +1,7 @@
 -- CI only. The winning session commits a change to the private fixture.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS dblink;
-SELECT plan(4);
+SELECT plan(6);
 
 SELECT set_config('sample.id', (SELECT id::text FROM app.approval WHERE NOT public_sample), true) IS NOT NULL;
 SELECT set_config('sample.key', gen_random_uuid()::text, true) IS NOT NULL;
@@ -54,6 +54,38 @@ SELECT throws_ok(
   'PT409', 'transition refused', 'a concurrent fresh key cannot approve twice');
 SELECT results_eq($$SELECT seq, event FROM app.approval_event WHERE item_id = current_setting('sample.id')::uuid$$,
   $$VALUES (1, 'approve')$$, 'only the winning event is recorded');
+
+-- A migration moves running items while a reviewer finishes one of them.
+DO $$
+DECLARE
+  busy text;
+  deadline timestamptz := clock_timestamp() + interval '10 seconds';
+BEGIN
+  PERFORM dblink_exec('winner', 'RESET ROLE');
+  PERFORM dblink_connect('upgrade', 'dbname=' || current_database());
+  INSERT INTO sessions SELECT 'upgrade', pid FROM dblink('upgrade', 'SELECT pg_backend_pid()') AS remote(pid int);
+  SELECT id INTO busy FROM dblink('winner', 'INSERT INTO app.approval(title) VALUES (''Busy during an upgrade'') RETURNING id::text') AS r(id text);
+  PERFORM set_config('sample.busy', busy, true);
+  PERFORM dblink_exec('winner', 'INSERT INTO app.approval(title) VALUES (''Quiet during an upgrade'')');
+  PERFORM dblink_exec('winner', 'INSERT INTO workflow.chart VALUES (''approval'', ''900.0.0'')');
+  PERFORM dblink_exec('winner', 'INSERT INTO workflow.state VALUES (''approval'', ''900.0.0'', ''pending'', ''{pending}'', true, false)');
+  PERFORM dblink_exec('winner', 'INSERT INTO workflow.transition VALUES (''approval'', ''1.0.0'', ''pending'', ''upgrade.900.0.0'', ''900.0.0'', ''pending'')');
+  PERFORM dblink_exec('winner', 'BEGIN');
+  PERFORM dblink_exec('winner', format('INSERT INTO app.approval_event(item_id, request_key, event) VALUES (%L, gen_random_uuid(), ''approve'')', busy));
+  PERFORM dblink_send_query('upgrade', 'INSERT INTO app.approval_event(item_id, request_key, event)
+    SELECT id, gen_random_uuid(), ''upgrade.900.0.0'' FROM (
+      SELECT id FROM app.approval WHERE (version, state) = (''1.0.0'', ''pending'') FOR UPDATE) running');
+  WHILE cardinality(pg_blocking_pids((SELECT pid FROM sessions WHERE client = 'upgrade'))) = 0 LOOP
+    IF clock_timestamp() >= deadline THEN RAISE EXCEPTION 'the upgrade did not wait'; END IF;
+    PERFORM pg_sleep(0.01);
+  END LOOP;
+  PERFORM dblink_exec('winner', 'COMMIT');
+END;
+$$;
+SELECT * FROM dblink_get_result('upgrade') AS remote(status text);
+SELECT is((SELECT version || ' ' || state FROM app.approval WHERE id = current_setting('sample.busy')::uuid), '1.0.0 approved',
+  'an upgrade leaves out an item that was finished meanwhile');
+SELECT is((SELECT version FROM app.approval WHERE title = 'Quiet during an upgrade'), '900.0.0', 'and still moves the others');
 SELECT dblink_disconnect(client) = 'OK' FROM sessions;
 SELECT * FROM finish();
 ROLLBACK;

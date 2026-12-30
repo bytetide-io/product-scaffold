@@ -8,7 +8,7 @@ COMMENT ON SCHEMA workflow IS 'Statecharts as plain tables, shared by every work
 -- one such state to the next. A deployed version never changes.
 CREATE TABLE workflow.chart (
   workflow text NOT NULL,
-  version text NOT NULL CHECK (version ~ '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'),
+  version text NOT NULL CHECK (version ~ '^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$'),
   PRIMARY KEY (workflow, version)
 );
 CREATE TABLE workflow.state (
@@ -138,9 +138,15 @@ $$;
 
 CREATE FUNCTION workflow.move_item() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  moved bigint;
 BEGIN
   EXECUTE format('UPDATE %s SET (version, state) = (SELECT to_version, to_state FROM %s
     WHERE item_id = $1 ORDER BY seq DESC LIMIT 1) WHERE id = $1', TG_ARGV[0], TG_RELID::regclass) USING NEW.item_id;
+  GET DIAGNOSTICS moved = ROW_COUNT;
+  IF moved <> 1 THEN
+    RAISE EXCEPTION 'the owner of % cannot see the item. Add a policy for %', TG_ARGV[0], current_user USING ERRCODE = '55000';
+  END IF;
   RETURN NULL;
 END;
 $$;
@@ -160,6 +166,26 @@ BEGIN
 END;
 $$;
 
+-- History never changes. Deleting an item may take its history along.
+CREATE FUNCTION workflow.keep_event() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  remains boolean;
+BEGIN
+  EXECUTE format('SELECT EXISTS (SELECT FROM %s WHERE id = $1)', TG_ARGV[0]) INTO remains USING OLD.item_id;
+  IF TG_OP = 'UPDATE' OR remains THEN
+    RAISE EXCEPTION 'the history of an item cannot change' USING ERRCODE = '55000';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+COMMENT ON FUNCTION workflow.keep_event() IS
+  'Refuses to change history. Owner rights reviewed: it only looks up whether the item still exists.';
+COMMENT ON FUNCTION workflow.lock_item() IS
+  'Locks the item an event is for. Owner rights reviewed: it changes and returns nothing, and resolve_event checks access next.';
+COMMENT ON FUNCTION workflow.move_item() IS
+  'Moves an item to where its last event led. Owner rights reviewed: resolve_event has checked access and chosen the state.';
+
 CREATE FUNCTION workflow.attach(p_workflow text, p_item regclass, p_event regclass) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -173,16 +199,19 @@ BEGIN
     RAISE EXCEPTION '% needs a foreign key to workflow.state, and % needs keys to % and to all of workflow.transition',
       p_item, p_event, p_item;
   END IF;
-  EXECUTE format('CREATE TRIGGER workflow_1_start BEFORE INSERT ON %s
+  EXECUTE format('CREATE TRIGGER _workflow_start BEFORE INSERT ON %s
     FOR EACH ROW EXECUTE FUNCTION workflow.start_item(%L)', p_item, p_workflow);
-  EXECUTE format('CREATE TRIGGER workflow_2_guard BEFORE UPDATE ON %s
+  EXECUTE format('CREATE TRIGGER _workflow_guard BEFORE UPDATE ON %s
     FOR EACH ROW WHEN ((OLD.version, OLD.state) IS DISTINCT FROM (NEW.version, NEW.state))
     EXECUTE FUNCTION workflow.guard_item(%L)', p_item, p_event);
-  EXECUTE format('CREATE TRIGGER workflow_1_lock BEFORE INSERT ON %s
+  EXECUTE format('CREATE TRIGGER _workflow_1_lock BEFORE INSERT ON %s
     FOR EACH ROW EXECUTE FUNCTION workflow.lock_item(%L)', p_event, p_item);
-  EXECUTE format('CREATE TRIGGER workflow_2_resolve BEFORE INSERT ON %s
+  EXECUTE format('CREATE TRIGGER _workflow_2_resolve BEFORE INSERT ON %s
     FOR EACH ROW EXECUTE FUNCTION workflow.resolve_event(%L, %L)', p_event, p_item, p_workflow);
-  EXECUTE format('CREATE TRIGGER workflow_3_move AFTER INSERT ON %s
+  EXECUTE format('CREATE TRIGGER _workflow_keep BEFORE UPDATE OR DELETE ON %s
+    FOR EACH ROW EXECUTE FUNCTION workflow.keep_event(%L)', p_event, p_item);
+  -- PostgreSQL runs triggers by name. This one sorts first, so yours find the item moved.
+  EXECUTE format('CREATE TRIGGER _workflow_move AFTER INSERT ON %s
     FOR EACH ROW EXECUTE FUNCTION workflow.move_item(%L)', p_event, p_item);
 END;
 $$;

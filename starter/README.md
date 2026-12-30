@@ -131,26 +131,28 @@ SET LOCAL ROLE app_owner;
 INSERT INTO workflow.transition(workflow, version, from_state, event, to_version, to_state) VALUES
   ('approval', '1.0.0', 'pending', 'upgrade.2.0.0', '2.0.0', 'checking');
 INSERT INTO app.approval_event(item_id, request_key, event)
-SELECT id, gen_random_uuid(), 'upgrade.2.0.0' FROM app.approval WHERE (version, state) = ('1.0.0', 'pending');
+SELECT id, gen_random_uuid(), 'upgrade.2.0.0' FROM (
+  SELECT id FROM app.approval WHERE (version, state) = ('1.0.0', 'pending') FOR UPDATE
+) running;
 ```
 
-Finished items can stay on the old version. Do a large table in batches, because each item
+`FOR UPDATE` skips items that someone moves in the meantime. Finished items can stay on the old version. Do a large table in batches, because each item
 stays locked until its transaction ends.
 
 ## Add a workflow
 
 Copy the shape of `app.approval` and `app.approval_event` in `database/deploy/approval.sql`,
-change the fixed workflow name in both, and call `workflow.attach`. It refuses tables without
+change the fixed workflow name in both, keep `ON DELETE CASCADE`, and call `workflow.attach`. It refuses tables without
 the right foreign keys. Then:
 
-- Write the policies. The item policy for the command role decides who may send events. Give
+- Write the policies. Both tables need one that lets their owner see every row. The item policy for the command role decides who may send events. Give
   the caller's own role a wider one if some people may only look. If an event needs a stricter
   check, such as a second approver, put it in the command. Give the event table a policy
   that follows the item, as `event_assigned` does.
 - Give a new command role `USAGE` on `workflow`, a policy and `SELECT` on `workflow.transition`,
   and only the grants that app_member_command has.
 - A command is one insert and one select, as in `api.review`. Side effects such as a delivery
-  start from a trigger on the event table.
+  start from an AFTER trigger on the event table.
 - Add the workflow to `observability.items` and `observability.item_events` in a new change.
 
 After `make up`, use `make inspect` for commands, grants, transitions, jobs and tests.

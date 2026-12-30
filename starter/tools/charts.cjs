@@ -87,10 +87,13 @@ function flatten({initial, states, edges, parents, initials}) {
   const path = id => id === null ? [] : [...path(parents.get(id)), id]
   // Entering a state continues to its first substate. Reaching a final substate
   // continues to where the state around it goes when it finishes.
+  const passed = new Set()
   function settle(id) {
     while (first(id)) id = first(id)
     const done = states.get(id) && edges.find(e => e.from === parents.get(id) && e.event.startsWith('done.'))
-    return done ? settle(done.target) : id
+    if (!done) return id
+    passed.add(id)
+    return settle(done.target)
   }
   const start = settle(initial)
   const reached = new Set([start]), transitions = []
@@ -101,8 +104,9 @@ function flatten({initial, states, edges, parents, initials}) {
       reached.add(to)
     }
   for (const [id, final] of states) {
-    const passed = final && edges.some(e => e.from === parents.get(id) && e.event.startsWith('done.'))
-    check(first(id) || passed || reached.has(id), 'State ' + id + ' can never be reached')
+    check(first(id) || passed.has(id) || reached.has(id), 'State ' + id + ' can never be reached')
+    check(!final || !parents.get(id) || !reached.has(id) || transitions.some(t => t.from === id),
+      'Nothing follows ' + id + '. Say where ' + parents.get(id) + ' leads when it finishes')
   }
   return {
     // Only a final state at the top ends the workflow. The state around another one may still accept events.
@@ -115,14 +119,14 @@ function flatten({initial, states, edges, parents, initials}) {
 function generate(file, mode) {
   const {name, initial, states, edges, parents, initials, flat} = parse(fs.readFileSync('charts/' + file,'utf8'))
   const version = file.slice(name.length + 1, -6)
-  check(file === name + '-' + version + '.scxml' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version), 'Use NAME-X.Y.Z.scxml')
+  check(file === name + '-' + version + '.scxml' && /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(version), 'Use NAME-X.Y.Z.scxml')
   const base = file.slice(0,-6)
   const change = 'chart_' + base.replace(/[.-]/g,'_')
   const q = value => "'" + value + "'"
   const key = q(name) + ', ' + q(version)
   const where = '(workflow, version) = (' + key + ')'
   const values = rows => rows.length ? 'VALUES\n  ' + rows.map(row => '(' + row.join(', ') + ')').join(',\n  ') : null
-  const stateSQL = values(flat.states.map(s => [key, q(s.id), q('{' + s.path.join(',') + '}') + '::text[]', s.start, s.final]))
+  const stateSQL = values(flat.states.map(s => [key, q(s.id), 'ARRAY[' + s.path.map(q).join(',') + ']', s.start, s.final]))
   const edgeSQL = values(flat.transitions.map(t => [key, q(t.from), q(t.event), q(version), q(t.to)]))
   const lines = ['# ' + base, '', 'Generated from [' + file + '](' + file + ').', '', '```mermaid','stateDiagram-v2']
   function diagram(parent, first, indent) {

@@ -3,13 +3,14 @@ function api.claim_delivery(): runs as app_dispatcher_command, callable by app_d
 function api.delivery_metrics(): runs as app_dispatcher_command, callable by app_dispatcher
 function api.finish_delivery(p_id uuid, p_lease uuid, p_status integer): runs as app_dispatcher_command, callable by app_dispatcher
 function api.review(p_id uuid, p_event text, p_request_key uuid): runs as app_member_command, callable by app_member
-function app.enqueue_approval(): runs as app_owner, callable by owner only
+function app.enqueue_approval(): runs as app_owner, callable by owner only. Owner rights reviewed: it copies only the keys of an event that was just accepted.
 function app.is_assignee(p_tenant uuid, p_reviewer text): runs as caller, callable by app_member, app_member_command
 function workflow.attach(p_workflow text, p_item regclass, p_event regclass): runs as caller, callable by owner only
 function workflow.available_events(p_workflow text, p_version text, p_state text): runs as caller, callable by app_member
 function workflow.guard_item(): runs as caller, callable by owner only
-function workflow.lock_item(): runs as app_owner, callable by owner only
-function workflow.move_item(): runs as app_owner, callable by owner only
+function workflow.keep_event(): runs as app_owner, callable by owner only. Owner rights reviewed: it only looks up whether the item still exists.
+function workflow.lock_item(): runs as app_owner, callable by owner only. Owner rights reviewed: it changes and returns nothing, and resolve_event checks access next.
+function workflow.move_item(): runs as app_owner, callable by owner only. Owner rights reviewed: resolve_event has checked access and chosen the state.
 function workflow.resolve_event(): runs as caller, callable by owner only
 function workflow.start_item(): runs as app_owner, callable by owner only
 member api_authenticator can become app_anon

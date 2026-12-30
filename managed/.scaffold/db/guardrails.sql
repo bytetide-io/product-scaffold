@@ -106,7 +106,8 @@ SELECT is_empty($$
 $$, 'privileged functions run as roles limited by row-level security, never as the migration role');
 
 -- The check above covers functions in api. A command can also reach every row by
--- calling a private function, or reading a private view, that runs as a table owner.
+-- calling a private function, reading a private view, or writing to a table with a
+-- trigger, that runs as a table owner. A trigger needs no EXECUTE grant.
 -- Some of those are needed, so a person reviews each one and records why in its
 -- comment. make access prints the reason, so a new one shows up in the PR.
 SELECT is_empty($$
@@ -119,10 +120,16 @@ SELECT is_empty($$
   ) AND EXISTS (
     SELECT FROM pg_class c JOIN pg_temp.product_schemas s ON s.oid = c.relnamespace
     WHERE c.relkind IN ('r','p') AND pg_has_role(o.oid, c.relowner, 'MEMBER')
-  ) AND EXISTS (
+  ) AND (EXISTS (
     SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
     WHERE a.grantee <> p.proowner AND a.privilege_type = 'EXECUTE'
-  ) AND coalesce(obj_description(p.oid, 'pg_proc'), '') !~ 'Owner rights reviewed: \S'
+  ) OR EXISTS (
+    SELECT FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+    LEFT JOIN pg_attribute u ON u.attrelid = c.oid AND u.attacl IS NOT NULL
+    CROSS JOIN LATERAL (SELECT * FROM aclexplode(c.relacl) UNION ALL SELECT * FROM aclexplode(u.attacl)) a
+    WHERE t.tgfoid = p.oid AND a.grantee <> c.relowner
+      AND a.privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE')
+  )) AND coalesce(obj_description(p.oid, 'pg_proc'), '') !~ 'Owner rights reviewed: \S'
   UNION ALL
   SELECT c.oid::regclass::text, o.rolname
   FROM pg_class c JOIN pg_temp.product_schemas n ON n.oid = c.relnamespace

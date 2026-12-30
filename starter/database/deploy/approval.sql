@@ -19,7 +19,7 @@ COMMENT ON COLUMN app.approval.state IS 'Changes only when an event is recorded 
 
 -- Every accepted event, once. The request key makes a retry return the first result.
 CREATE TABLE app.approval_event (
-  item_id uuid NOT NULL REFERENCES app.approval,
+  item_id uuid NOT NULL REFERENCES app.approval ON DELETE CASCADE,
   request_key uuid NOT NULL,
   event text NOT NULL,
   seq integer NOT NULL,

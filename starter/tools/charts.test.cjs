@@ -74,6 +74,9 @@ for (const [name,bad,message] of [
   ['an event name SCXML reserves for finished states', nested.replace('event="pass"','event="done"'), /reserved in SCXML/],
   ['an event name SCXML reserves for errors', nested.replace('event="pass"','event="error"'), /reserved in SCXML/],
   ['a state no event leads to', nested.replace('<final id="withdrawn"/>','<final id="withdrawn"/><final id="lost"/>'), /lost can never be reached/],
+  ['a final substate no event leads to', nested.replace('<final id="signed"/>','<final id="signed"/><final id="lost"/>'), /lost can never be reached/],
+  ['a finished state that leads nowhere', nested.replace('<transition event="done.state.review" target="approved"/>','')
+    .replace('<transition event="withdraw" target="withdrawn"/>',''), /can never be reached|Nothing follows/],
   ['a step that can no longer be reached', deep.replace('<transition event="done.state.signing" target="signed"/>',''), /can never be reached/],
   ['another state\'s done event', nested.replace('event="pass"','event="done.state.review"'), /simple identifiers/],
 ]) test('reject ' + name, () => assert.throws(() => parse(bad), message))
@@ -101,7 +104,7 @@ test('generate a new version and reject drift', t => {
   run('check')
   run('preview')
   const sql = fs.readFileSync(path.join(cwd,'database/deploy/chart_approval_3_0_0.sql'),'utf8')
-  assert.match(sql,/'checking', '\{review,checking\}'::text\[\], true, false/)
+  assert.match(sql,/'checking', ARRAY\['review','checking'\], true, false/)
   assert.match(sql,/'signing', 'sign', '3.0.0', 'approved'/)
   assert.match(fs.readFileSync(path.join(cwd,'charts/approval-3.0.0.md'),'utf8'),
     / {4}state "review" as s_review \{\n {8}state "checking" as s_checking\n[^}]*\[\*\] --> s_checking\n/)

@@ -64,7 +64,8 @@ rows. An approval can move from `pending` to `approved`, and `approved` is final
 Recording the event is the only way to move the approval. The command role can insert an
 event and nothing else. [Shared triggers](starter/database/deploy/workflow.sql) lock the
 approval, check that the caller may see it, look up the transition and move it. Even the
-table owner cannot change the state without an event, so the history is always complete.
+table owner cannot change the state without an event, or edit the history. To erase an
+item, delete it, and its history goes with it.
 [Tests](starter/database/test/workflow.sql) try to get around each of these.
 
 Suppose the database commits the approval but the client loses the response.
@@ -102,7 +103,7 @@ agent misses an instruction.
   schema, and functions that anyone can execute. Privileged API commands must
   run as roles that own no tables, so row-level security still limits a command
   that forgot its own check. A private function or view that lends a command its
-  owner's rights fails until its comment records why that is safe. They also check
+  owner's rights fails until its comment records why that is safe, and so does such a trigger function. They also check
   whether API roles can access private schemas or write directly to tables or views,
   and whether each API role limits how long a query may run and wait for a lock.
   New product schemas are discovered automatically. The RLS and function checks
@@ -326,13 +327,12 @@ shared checks, `make explore` and `scaffold trace` support both.
   write for the `workflow` schema.
 - The starter files these upgrade notes tell you to copy for the old engine, such as
   `approval_state`, `authorization` and the approval tests, are in v0.3.0. To add the
-  `safety` change, write the comments and the policy yourself as described below.
-- A new workflow in an old project can use the new tables next to the engine. Append the
-  `core` parts you lack and the `workflow` change, and use the new generator for its chart.
-- Moving existing items needs a data migration that is written and tested for that product:
-  create the event table, copy each item's version, innermost state and history, compare the
-  counts per state, then switch the commands. Nothing here does that for you. Do it only if
-  you gain from it.
+  `safety` change, write the comments and the policy as the time limits section describes.
+- Add new workflows on the engine you have. The new generator processes every file in
+  `charts/`, so it would overwrite the checks of the old charts.
+- No product had live data on the engine when this changed, so there is no script that moves
+  existing items. A project without data worth keeping can start its database again from the
+  new starter migrations.
 
 ### Upgrade to restricted command roles
 
@@ -384,10 +384,11 @@ Tests still sign in as `postgres`.
 The shared checks now find three gaps that earlier releases let through. Existing
 products will fail `make ci` until they close them, so do it in the upgrade PR.
 
-1. A private function or view that runs as a table owner, and that a command can use,
-   skips row-level security. Check that each one the guardrail lists refuses the wrong
+1. A private function, trigger function or view that runs as a table owner, and that a
+   command can use, skips row-level security. Check that each one the guardrail lists refuses the wrong
    caller, then add `Owner rights reviewed: ` and the reason to its `COMMENT` in a new
-   change.
+   change. If you retain the approval example, also rewrite its `approval_assigned` policy as
+   `id = ANY (ARRAY(SELECT approval_id FROM app.assignment))`, so that lists use the index.
 2. Each role that PostgREST switches to needs `statement_timeout` and `lock_timeout`, and
    the role that owns the database and runs migrations needs `lock_timeout`. Copy the
    `ALTER ROLE` lines from the starter's init script and run them on existing local

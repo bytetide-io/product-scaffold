@@ -42,6 +42,8 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+COMMENT ON FUNCTION app.enqueue_approval() IS
+  'Queues one notification per approval. Owner rights reviewed: it copies only the keys of an event that was just accepted.';
 CREATE TRIGGER approval_delivery AFTER INSERT ON app.approval_event
 FOR EACH ROW WHEN (NEW.to_state = 'approved' AND NEW.from_state <> 'approved')
 EXECUTE FUNCTION app.enqueue_approval();

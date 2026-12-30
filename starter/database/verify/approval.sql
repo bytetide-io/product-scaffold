@@ -5,6 +5,6 @@ SELECT 1 / (has_function_privilege('app_member', 'api.review(uuid,text,uuid)', '
   AND NOT has_function_privilege('app_anon', 'api.review(uuid,text,uuid)', 'execute')
   AND NOT has_schema_privilege('app_member_command', 'api', 'create')
   AND NOT has_any_column_privilege('app_member_command', 'app.approval', 'insert, update'))::int;
-SELECT 1 / (count(*) = 5)::int FROM pg_trigger WHERE tgenabled = 'O' AND tgname LIKE 'workflow_%'
+SELECT 1 / (count(*) = 6)::int FROM pg_trigger WHERE tgenabled = 'O' AND tgname LIKE '\_workflow\_%'
   AND tgrelid IN ('app.approval'::regclass, 'app.approval_event'::regclass);
 ROLLBACK;
