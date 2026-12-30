@@ -68,8 +68,15 @@
   owner, never the migration role. Check another role's access in a verify
   script by name, for example with has_function_privilege, instead of
   becoming that role.
-- Add each database change as a deploy, revert, and verify script. Keep merged
-  migrations immutable. Make schema changes compatible with the running
+- `database/schema` holds one current file per table, view and function. Read those
+  files, never the migration history, to learn what exists. To change something, edit
+  its file and run `make migration NAME=what_changed`, which writes the deploy, revert
+  and verify scripts. Read them, act on each `hazard:` line, and add by hand what no
+  tool can know, such as how to fill a new column. `make schema-check` fails when the
+  files and the migrations differ. Fix the one that is wrong, never the check.
+- Schema files hold structure only. Write rows, such as a feature switch, in a
+  migration. A revert that would delete people's data must refuse, as approval's does.
+- Keep merged migrations immutable. Make schema changes compatible with the running
   application before deploying new code.
 - Use Go only for work PostgreSQL cannot or should not perform, such as
   external network calls, protocol handling, the long work above and tooling.

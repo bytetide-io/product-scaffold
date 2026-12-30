@@ -139,7 +139,7 @@ inspect:
 	@ls database/test/*.sql
 
 schema:
-	@$(COMPOSE) exec -T db pg_dump -U postgres -d starter --schema-only -n app -n api
+	@$(COMPOSE) exec -T db pg_dump -U postgres -d starter --schema-only -n app -n api -n worker
 
 # Runs jobs from the development database. Set PROVIDER_URL first.
 worker:

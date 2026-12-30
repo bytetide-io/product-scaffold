@@ -26,6 +26,10 @@ services:
     entrypoint: [sqitch]
     volumes:
       - ./database:/repo:ro
+  # Drafts migrations from the schema files. Only make migration runs it.
+  sqiff:
+    image: ${SQIFF_IMAGE:?Use make migration or pass .scaffold/images.env to Compose}
+    profiles: [tools]
   api:
     image: ${POSTGREST_IMAGE:?Use make up or pass .scaffold/images.env to Compose}
     environment:

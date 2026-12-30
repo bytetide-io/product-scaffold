@@ -2,3 +2,5 @@
 test
 Dockerfile
 init/01-local.sql
+# The migrations are deployed, not the files they were generated from.
+schema

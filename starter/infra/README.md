@@ -53,8 +53,8 @@ it where an outage of some minutes is acceptable, such as staging.
 2. Run `terraform -chdir=infra plan -out=release.tfplan` and have someone review deletions,
    replacements and IAM changes. A new database image means that migrations will run.
 3. Run `terraform -chdir=infra apply release.tfplan`. Migrations run first. If one fails, the API
-   and worker keep their current version. Sqitch then reverts
-   everything that run had deployed. Migrations must also work with the version that is
+   and worker keep their current version. Sqitch undoes
+   the failed change and keeps the ones before it. Fix it and apply again. Migrations must also work with the version that is
    still running, because it serves requests until they finish.
 4. The person who wrote the change checks it in production and turns its switch on
    in `app.feature`. In staging, also perform an assigned approval twice with one key.

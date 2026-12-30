@@ -9,6 +9,9 @@ against its base. Flag any product rule that lives in Go or React but
 belongs in PostgreSQL, even if SQL also checks it, and any heavy or long work inside a
 command that belongs in a worker. Trace new writes to an API
 command and verify its tests call it directly as the intended roles.
+Review a database change in database/schema first, where the diff shows the intent. Then
+read its migration for what happens to existing rows, each `hazard:` line, locks, and
+whether the running version still works while it deploys.
 Read each changed line of database/access.txt and ask who can now reach what.
 For changes in `web/`, read .scaffold/agent/frontend.md. Judge what its checks cannot:
 decisions that belong in SQL, screens without a tested empty, error or refused state,

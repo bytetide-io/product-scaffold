@@ -8,6 +8,9 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/scaffold-test-XXXXXXXXXXXX")
 project=$(basename "$tmp" | tr '[:upper:]' '[:lower:]')
 rmdir "$tmp"
 compose() { docker compose --env-file .scaffold/images.env -p "$project" "$@"; }
+# Leave the port of a running development database alone.
+DB_PORT=
+export DB_PORT
 trap 'compose down --volumes' EXIT
 # Migrations run as the deploying role, which is not a superuser.
 migrate() { compose exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U app_migrator -d starter "$@"; }

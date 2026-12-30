@@ -38,6 +38,7 @@ jobs:
           make audit
           make tf-check
           sh "$GITHUB_WORKSPACE/tests/check-cloud-database.sh"
+          sh "$GITHUB_WORKSPACE/tests/check-schema.sh"
           sh "$GITHUB_WORKSPACE/tests/check-generated.sh"
   new-on-macos:
     runs-on: macos-latest

@@ -173,9 +173,42 @@ SELECT id, gen_random_uuid(), 'upgrade.2.0.0' FROM (
 `FOR UPDATE` skips items that someone moves in the meantime. Finished items can stay on the old version. Do a large table in batches, because each item
 stays locked until its transaction ends.
 
+## Change the database
+
+`database/schema` holds one file per table, view and function, as it is today. A table's
+file has its columns, indexes, access rules and grants. Read and edit these files. Sqitch
+migrations only record how existing databases get there.
+
+1. Edit the file, or add one at `database/schema/SCHEMA/NAME.sql`. Write it as if creating
+   the object now, and name each object and role. Files are read in no particular order. A command starts with `SET ROLE` and the role it
+   runs as. New schemas and their grants go in `schemas.sql`.
+2. Run `make migration NAME=add_due_date`. [sqiff](https://github.com/kronor-io/sqiff)
+   drafts the SQL, and the scaffold adds the owners and column grants that sqiff leaves
+   out. It then runs the scripts on scratch databases, never on your development database.
+3. Read the new files in `database/deploy` and `database/revert`. Each `hazard:` line says
+   what could go wrong. Add what only you know, such as how to fill a new required column.
+   What the tool could not do is written there as `FINISH BY HAND`. Expect that for a new
+   return type of a function, a generated column, partitions, default privileges, and for
+   removing an enum value or an attribute of a type. PostgreSQL cannot undo a new enum value.
+4. Run `make up`, then `make schema-check`. `make ci` runs the same check, so it also
+   covers what you finish by hand.
+
+The check compares tables, columns, constraints, indexes, policies, triggers, rules, views,
+functions, types, sequences, comments, owners and grants. For rare kinds such as
+publications, operators and text search it only sees that they exist. Roles and their limits
+live in `database/init/00-roles.sql`, not here.
+
+A renamed column looks like a deleted one, so nothing is written until you add
+`RENAME=app.approval.title:headline`, or `DROP=yes` if the data should go. Conversions that
+can round or cut values, such as a time to a date or `007` to a number, need `DROP=yes` too. Shortening
+text stops with an error if a value does not fit, except for spaces at its end. A step that cannot share a transaction, such
+as building an index while people keep writing, becomes a second change, `add_due_date_2`,
+and what deletes data comes last. If a deployment fails halfway, the changes before the
+failed one stay. Fix the cause and deploy again. Rows are not part of the schema. Write them in a migration.
+
 ## Add a workflow
 
-Copy the shape of `app.approval` and `app.approval_event` in `database/deploy/approval.sql`,
+Copy `approval.sql` and `approval_event.sql` in `database/schema/app`,
 change the fixed workflow name in both, keep `ON DELETE CASCADE`, and call `workflow.attach`. It refuses tables without
 the right foreign keys. Then:
 
@@ -191,7 +224,8 @@ the right foreign keys. Then:
 - To erase an item, first delete what else points to it, such as its assignment, and its rows
   in `app.job`, which no foreign key protects.
   Then delete the item, which takes its history along. History cannot be edited or deleted alone.
-- Add the workflow to `observability.items` and `observability.item_events` in a new change.
+- Add the workflow to `observability.items` and `observability.item_events`.
+- Run `make migration NAME=add_workflow_name` as above.
 
 After `make up`, use `make inspect` for commands, grants, transitions, jobs and tests.
 Use `make schema > /tmp/current.sql` to inspect the effective app and API schemas.
@@ -237,7 +271,9 @@ PROVIDER_TOKEN is optional. Use HTTPS outside loopback.
 
 ### Add a background job
 
-Follow `database/deploy/approval_notification.sql`. In a new change:
+Follow `database/deploy/approval_notification.sql`. Write the trigger and its function in
+`database/schema`, run `make migration`, then add the rows from step 1 to the new change,
+and their removal to its revert script:
 
 1. Add a switch and the kind. The defaults run 10 at once per worker, allow five attempts of
    up to 10 minutes each, and keep finished jobs for 30 days.

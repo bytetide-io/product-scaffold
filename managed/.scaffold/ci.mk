@@ -21,6 +21,9 @@ ci db-roundtrip:
 	compose run --rm -T sqitch revert -y; \
 	compose run --rm -T sqitch deploy --verify; \
 	if [ "$@" = ci ]; then \
+		if [ -d database/schema ]; then \
+			COMPOSE_PROJECT_NAME="$$project" node .scaffold/db/schema.mjs check; \
+		fi; \
 		if [ -n "$(CI_DB_CHECK_TARGET)" ]; then \
 			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= DB_PORT= $(CI_DB_CHECK_TARGET); \
 		fi; \
@@ -62,6 +65,17 @@ web-static:
 
 web-check: web-static
 	@cd web && npx --no-install playwright test --project desktop --project phone
+
+# database/schema holds one current file per table, view and function. Edit it, then
+# make migration NAME=what_changed writes the Sqitch change that gets existing databases
+# there. See "Change the database" in README.md.
+.PHONY: schema-check migration
+schema-check: db-deploy
+	@node .scaffold/db/schema.mjs check
+
+migration:
+	@$(COMPOSE) up -d --wait db
+	@RENAME="$(RENAME)" DROP="$(DROP)" node .scaffold/db/schema.mjs migration "$(NAME)"
 
 # Browse the development database and statecharts. The JSON form is for scripts and
 # agents, and reads the database as it is without starting or migrating it.
