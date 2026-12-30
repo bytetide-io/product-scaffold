@@ -98,7 +98,7 @@ agent misses an instruction.
   schema, and functions that anyone can execute. Privileged API commands must
   run as roles that own no tables, so row-level security still limits a command
   that forgot its own check. A private function or view that lends a command its
-  owner's rights fails until its comment records why that is safe. They also check
+  owner's rights fails until its comment records why that is safe, and so does such a trigger function. They also check
   whether API roles can access private schemas or write directly to tables or views,
   and whether each API role limits how long a query may run and wait for a lock.
   New product schemas are discovered automatically. The RLS and function checks
@@ -364,10 +364,11 @@ Tests still sign in as `postgres`.
 The shared checks now find three gaps that earlier releases let through. Existing
 products will fail `make ci` until they close them, so do it in the upgrade PR.
 
-1. A private function or view that runs as a table owner, and that a command can use,
-   skips row-level security. Check that each one the guardrail lists refuses the wrong
+1. A private function, trigger function or view that runs as a table owner, and that a
+   command can use, skips row-level security. Check that each one the guardrail lists refuses the wrong
    caller, then add `Owner rights reviewed: ` and the reason to its `COMMENT` in a new
    change. If you retain the approval example, append the `safety` change with its scripts.
+   It also rewrites the policy for assigned approvals so that lists use the index.
 2. Each role that PostgREST switches to needs `statement_timeout` and `lock_timeout`, and
    the role that owns the database and runs migrations needs `lock_timeout`. Copy the
    `ALTER ROLE` lines from the starter's init script and run them on existing local
