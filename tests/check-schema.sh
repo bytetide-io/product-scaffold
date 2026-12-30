@@ -102,6 +102,42 @@ edit app/approval.sql 'created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 refuse 'can round or cut existing values' make migration NAME=dates
 reset
 
+edit app/approval.sql 'title text NOT NULL' 'title integer NOT NULL'
+refuse 'can round or cut existing values' make migration NAME=zeros
+reset
+
+# A wider unique key stays in force until the narrower one is ready, also when that fails.
+# A required column and IN (...) on a varchar, which PostgreSQL prints in two ways, are ordinary.
+edit app/assignment.sql 'tenant_id uuid NOT NULL,' 'tenant_id uuid NOT NULL,
+  code text,
+  zip text,
+  kind varchar(10) DEFAULT $$new$$ CHECK (kind IN ($$new$$, $$old$$)),
+  CONSTRAINT one UNIQUE (code, zip),'
+edit app/assignment.sql 'COMMENT ON TABLE' 'CREATE INDEX assignment_kind ON app.assignment(kind) WHERE kind IN ($$new$$, $$old$$);
+COMMENT ON TABLE'
+echo 'CREATE VIEW app.kinds AS SELECT kind FROM app.assignment WHERE kind IN ($$new$$, $$old$$);' > database/schema/app/kinds.sql
+make migration NAME=wide
+sqitch deploy --verify
+check
+sql <<'SQL'
+INSERT INTO app.approval(title) VALUES ('u1'), ('u2');
+INSERT INTO app.assignment(approval_id, tenant_id, reviewer, code, zip)
+SELECT id, gen_random_uuid(), 'alex', 'q', title FROM app.approval WHERE title IN ('u1', 'u2');
+SQL
+git add -A; git commit --quiet -m wide
+edit app/assignment.sql 'UNIQUE (code, zip)' 'UNIQUE (code)'
+edit app/assignment.sql '  code text,' '  code text NOT NULL,'
+make migration NAME=narrow
+if grep -lE 'IN \(|kind' database/deploy/narrow*.sql; then echo 'An unchanged rule was rewritten' >&2; exit 1; fi
+refuse 'could not create unique index' sqitch deploy --verify
+sql -c "SELECT 1 / (pg_get_constraintdef(oid) = 'UNIQUE (code, zip)')::int FROM pg_constraint WHERE conname = 'one'"
+sql -c "UPDATE app.assignment SET code = zip"
+sqitch deploy --verify
+check
+sql -c "DELETE FROM app.assignment; DELETE FROM app.approval WHERE title IN ('u1', 'u2')"
+sqitch revert -y --to observability
+reset
+
 # Data goes last. If the index cannot be built, the old column is still there, and
 # deploying again works once the duplicates are gone.
 edit app/assignment.sql 'tenant_id uuid NOT NULL,' 'tenant_id uuid NOT NULL,

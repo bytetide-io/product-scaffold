@@ -64,7 +64,8 @@ WITH extension_member AS (
     WHERE attnum > 0 AND NOT attisdropped AND relkind NOT IN ('i','I','S')
   UNION ALL SELECT 'constraint', format('%s %I', coalesce(rel.name, contypid::regtype::text), conname), v.*
     FROM pg_constraint c JOIN n ON n.oid = connamespace LEFT JOIN rel ON rel.oid = conrelid,
-    LATERAL (VALUES ('definition', pg_get_constraintdef(c.oid)), ('comment', obj_description(c.oid, 'pg_constraint'))) v
+    LATERAL (VALUES ('definition', pg_get_constraintdef(c.oid)), ('comment', obj_description(c.oid, 'pg_constraint')),
+      ('enforcement', CASE WHEN contype = 'f' AND EXISTS (SELECT FROM pg_trigger WHERE tgconstraint = c.oid AND tgenabled <> 'O') THEN 'off' END)) v
     -- NOT NULL is part of the column, unless old rows are still unchecked. Triggers follow below.
     WHERE contype <> 't' AND (contype <> 'n' OR NOT convalidated)
       AND (conrelid = 0 OR rel.oid IS NOT NULL)

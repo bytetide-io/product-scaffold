@@ -141,10 +141,18 @@ function facts(database) {
   return new Map(rows.map((row) => JSON.parse(row)).map((fact) => [`${fact.kind} ${fact.object}: ${fact.part}`, fact]));
 }
 
+/** PostgreSQL prints IN (...) on a varchar column in another way after it reads its own
+ * output back. Both forms mean the same, so bring them to one. */
+function normal(value) {
+  const literal = "'(?:[^']|'')*'::character varying(?:\\(\\d+\\))?";
+  return value?.replace(new RegExp(`\\((${literal})\\)::text(?!\\[)|(${literal})::text(?!\\[)`, "g"), "$1$2")
+    .replace(new RegExp(`\\((ARRAY\\[${literal}(?:, ${literal})*\\])\\)::text\\[\\]|(ARRAY\\[${literal}(?:, ${literal})*\\])::text\\[\\]`, "g"), "$1$2");
+}
+
 function compare(from, to) {
   const [a, b] = [facts(from), facts(to)];
   return [...new Set([...a.keys(), ...b.keys()])].sort()
-    .filter((key) => a.get(key)?.value !== b.get(key)?.value)
+    .filter((key) => normal(a.get(key)?.value) !== normal(b.get(key)?.value))
     .map((key) => ({ key, ...(b.get(key) ?? a.get(key)), from: a.get(key)?.value, to: b.get(key)?.value }));
 }
 
@@ -181,7 +189,7 @@ function keepsValues(from, to, isEnum) {
   if (to === "text" || (text.test(to) && (text.test(from) || integers.includes(from) || from === "uuid"))) return true;
   if (integers.includes(from)) return integers.includes(to) || scale(to) >= 0;
   if (from.startsWith("numeric")) return scale(to) >= scale(from);
-  if (text.test(from)) return integers.includes(to) || to === "uuid" || isEnum;
+  if (text.test(from)) return to === "uuid" || isEnum; // A number would lose the zeros in 007.
   return from === "date" && to.startsWith("timestamp");
 }
 
@@ -189,7 +197,7 @@ function keepsValues(from, to, isEnum) {
 function refine(step, current, target) {
   let { sql } = step;
   const hazards = [...step.hazards];
-  let losing = hazards.some((hazard) => /deletes data/.test(hazard)) || /^drop sequence /m.test(sql);
+  let losing = hazards.some((hazard) => /deletes data/.test(hazard)) || /^drop sequence /m.test(sql) || /alter column \S+ drop identity;/.test(sql);
   if (losing && !hazards.length) hazards.push("hazard: deletes data");
   sql = sql.replace(/^(alter table (\S+) alter column (.+?) type (.+?)) using \3::\4;$/gm, (all, plain, relation, column, type) => {
     const old = (current.get(`column ${relation}.${column}: type`)?.value ?? "").replace(/ NOT NULL$/, "");
@@ -231,12 +239,42 @@ function planSteps(from, to) {
     blank = line === "";
   }
   const [current, target] = [facts(from), facts(to)];
-  return steps.map((step) => refine({
+  // sqiff sees the two ways of printing IN (...) as a change. Leave those objects alone.
+  const same = new Set([...current.keys()].filter((key) => target.has(key) && current.get(key).value !== target.get(key).value &&
+    normal(current.get(key).value) === normal(target.get(key).value)).map((key) => key.replace(/: \w+$/, "")));
+  const unchanged = (heading) => {
+    const [, kind, object] = heading.match(/^-- (table constraint|index|view|materialized view) (.+)$/) ?? [];
+    if (!kind) return false;
+    return same.has(kind === "table constraint" ? `constraint ${object.replace(columnName, "$1 $2")}` : `relation ${object}`);
+  };
+  return keepUnique(steps.filter((step) => !unchanged(step.heading)).map((step) => refine({
     heading: step.heading,
     hazards: step.notes.filter((note) => !["own transaction", "outside a transaction"].includes(note)),
     mode: step.notes.includes("outside a transaction") ? "none" : step.notes.includes("own transaction") ? "own" : "shared",
     sql: step.sql.trim(),
-  }, current, target)).filter((step) => step.sql);
+  }, current, target)).filter((step) => step.sql), current);
+}
+
+/** Replacing a unique or primary key must not leave the table without one while the new
+ * index builds, or for good if the build fails. Build first, then swap in one transaction. */
+function keepUnique(steps, current) {
+  const result = [...steps];
+  for (const drop of steps) {
+    const [, relation, name] = drop.sql.match(/^alter table (\S+|\S*"[^;]*") drop constraint (\S+|"[^;]*");$/) ?? [];
+    if (!name || !/^(UNIQUE|PRIMARY KEY)/.test(current.get(`constraint ${relation} ${name}: definition`)?.value ?? "")) continue;
+    drop.late = true;
+    const add = result.find((step) => step.sql.startsWith(`alter table ${relation} add constraint ${name} `) && step.sql.endsWith(` using index ${name};`));
+    const build = result.find((step) => step.mode === "none" && step.sql.includes(`create unique index concurrently ${name} on `));
+    if (!add || !build) continue;
+    const plain = name.replace(/^"|"$/g, "").slice(0, 58);
+    const fresh = name.startsWith('"') ? `"${plain}_new"` : `${plain}_new`;
+    build.sql = build.sql.replace(/^drop index concurrently if exists .*;$/m, `drop index concurrently if exists ${schemaOf(relation)}.${fresh};`)
+      .replace(`create unique index concurrently ${name} on `, `create unique index concurrently ${fresh} on `);
+    // USING INDEX gives the new index the name of the constraint.
+    add.sql = `${drop.sql}\n${add.sql.replace(new RegExp(` using index .*;$`), ` using index ${fresh};`)}`;
+    result.splice(result.indexOf(drop), 1);
+  }
+  return result;
 }
 
 const ownedKinds = { table: "TABLE", view: "VIEW", "materialized view": "MATERIALIZED VIEW", sequence: "SEQUENCE" };
@@ -257,6 +295,8 @@ function missingSteps(from, to, part) {
     if (d.part !== part || !exists[d.kind]) return [];
     const [now, later] = [current, target].map((map) => map.get(`${d.kind} ${d.object}: ${exists[d.kind]}`)?.value);
     if (now === undefined || later === undefined) return [];
+    // An old body must not run with the new owner or for the new callers.
+    if (d.kind === "function" && now !== later) return [];
     const relationKind = d.kind === "relation" ? ownedKinds[later] : undefined;
     const kind = d.kind === "relation" ? relationKind : d.kind.toUpperCase();
     if (!kind) return [];
@@ -345,8 +385,9 @@ function generate(from, to, renames = []) {
   };
   complete();
   for (;;) {
-    if (attempt((step) => step.mode === "shared" && !step.losing)) complete();
+    if (attempt((step) => step.mode === "shared" && !step.losing && !step.late)) complete();
     else if (attempt((step) => step.mode !== "shared" && !step.losing, true)) continue;
+    else if (attempt((step) => !step.losing)) complete();
     else if (attempt((step) => step.losing)) complete();
     else break;
   }
@@ -365,7 +406,7 @@ function render(steps) {
       close();
       if (step.mode !== "none") { sql += "BEGIN;\n"; open = step.mode; }
       role = migrator;
-      if (step.mode === "none") sql += step.as === migrator ? "RESET ROLE;\n" : `SET ROLE ${step.as};\n`;
+      if (step.mode === "none") sql += step.as === migrator ? "" : `SET ROLE ${step.as};\n`;
     }
     if (step.mode !== "none" && role !== step.as) {
       sql += step.as === migrator ? "RESET ROLE;\n" : `SET LOCAL ROLE ${step.as};\n`;
@@ -377,6 +418,7 @@ function render(steps) {
       continue;
     }
     sql += `${step.heading}\n${step.hazards.map((hazard) => `-- ${hazard}\n`).join("")}${step.sql}\n`;
+    if (step.mode === "none" && step.as !== migrator) sql += "RESET ROLE;\n";
   }
   close();
   return sql;
@@ -477,7 +519,8 @@ function migration(name) {
     const undone = create("undone", `TEMPLATE ${state} OWNER ${migrator}`);
     const reverted = psql(undone, revert, { role: migrator, allowFailure: true });
     // PostgreSQL cannot make a checked constraint unchecked again. That is no loss.
-    const left = compare(undone, start).filter((d) => !(d.kind === "constraint" && d.to === `${d.from} NOT VALID`));
+    const left = compare(undone, start).filter((d) => !(d.kind === "constraint" &&
+      (d.to === `${d.from} NOT VALID` || (d.from === undefined && /^NOT NULL .* NOT VALID$/.test(d.to)))));
     if (reverted.status !== 0 || left.length) {
       problems.push(`Finish database/revert/${change}.sql by hand.\n${reverted.status ? `${reverted.stderr.trim()}\n` : ""}${describe(left, "after the revert", "before the change")}`);
     }

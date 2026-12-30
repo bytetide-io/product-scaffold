@@ -187,7 +187,9 @@ migrations only record how existing databases get there.
    out. It then runs the scripts on scratch databases, never on your development database.
 3. Read the new files in `database/deploy` and `database/revert`. Each `hazard:` line says
    what could go wrong. Add what only you know, such as how to fill a new required column.
-   What the tool could not do is written there as `FINISH BY HAND`.
+   What the tool could not do is written there as `FINISH BY HAND`. Expect that for a new
+   return type of a function, a generated column, partitions, default privileges, and for
+   removing an enum value or an attribute of a type. PostgreSQL cannot undo a new enum value.
 4. Run `make up`, then `make schema-check`. `make ci` runs the same check, so it also
    covers what you finish by hand.
 
@@ -198,8 +200,8 @@ live in `database/init/00-roles.sql`, not here.
 
 A renamed column looks like a deleted one, so nothing is written until you add
 `RENAME=app.approval.title:headline`, or `DROP=yes` if the data should go. Conversions that
-can round or cut values, such as a time to a date, need `DROP=yes` too. Shortening text
-stops with an error if a value does not fit. A step that cannot share a transaction, such
+can round or cut values, such as a time to a date or `007` to a number, need `DROP=yes` too. Shortening
+text stops with an error if a value does not fit, except for spaces at its end. A step that cannot share a transaction, such
 as building an index while people keep writing, becomes a second change, `add_due_date_2`,
 and what deletes data comes last. If a deployment fails halfway, the changes before the
 failed one stay. Fix the cause and deploy again. Rows are not part of the schema. Write them in a migration.
