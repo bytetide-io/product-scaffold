@@ -27,7 +27,18 @@
   tables, such as app_member_command. Give that role the caller's row-level
   security policies and only the grants it needs. When a command must write
   protected data, call a private function that checks the caller's access
-  itself. Test that a wrong user, a wrong tenant and missing claims are refused.
+  itself. Such a function runs with a table owner's rights, so its comment must
+  say what stops the wrong caller, starting with `Owner rights reviewed:`. Write
+  that only after checking it. The reason appears in `database/access.txt`.
+- Test that a wrong user, a wrong tenant and missing claims are refused. Name
+  the test after the command, as `api.review refuses a wrong tenant`, or after
+  the view, as `api.my_approvals hides ...`. `make ci` lists the missing ones.
+- In a policy, compare with `id = ANY (ARRAY(SELECT ...))` instead of
+  `id IN (SELECT ...)`. The first form uses the index. The second reads the
+  whole table for every request.
+- Give each role that PostgREST switches to a `statement_timeout` and a
+  `lock_timeout` with ALTER ROLE, and the migration role a `lock_timeout`. If a
+  migration times out waiting for a lock, deploy it again. Never remove the limit.
 - Run `make access` after changing roles, grants, policies or functions, and
   explain each changed line of `database/access.txt` in the PR.
 - Use a statechart when a business rule decides which step comes next, or when

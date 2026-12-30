@@ -10,4 +10,5 @@ approval_state [delivery] 2026-12-25T00:00:00Z Scaffold <scaffold@example.invali
 authorization [approval_state] 2026-12-25T00:01:00Z Scaffold <scaffold@example.invalid> # Run API commands as restricted roles and check assignments
 observability [authorization] 2026-12-25T00:02:00Z Scaffold <scaffold@example.invalid> # Read-only workflow diagnostics
 descriptions [observability] 2026-12-29T02:00:00Z Scaffold <scaffold@example.invalid> # Describe the sample for make explore
-operations [descriptions] 2026-12-30T05:00:00Z Scaffold <scaffold@example.invalid> # Feature switches and queue health for alerts
+safety [descriptions] 2026-12-30T00:00:00Z Scaffold <scaffold@example.invalid> # Index lists of assigned approvals and record reviewed owner rights
+operations [safety] 2026-12-30T05:00:00Z Scaffold <scaffold@example.invalid> # Feature switches and queue health for alerts
