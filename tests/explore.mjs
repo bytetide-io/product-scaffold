@@ -44,6 +44,19 @@ writeFileSync(draft, `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.
   </state>
   <final id="paid"/>
 </scxml>`);
+const parallel = "charts/contract-1.0.0.scxml";
+writeFileSync(parallel, `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="contract" initial="checks">
+  <parallel id="checks">
+    <transition event="done.state.checks" target="approved"/>
+    <state id="legal" initial="legal_open">
+      <state id="legal_open"><transition event="legal_pass" target="legal_done"/></state><final id="legal_done"/>
+    </state>
+    <state id="finance" initial="finance_open">
+      <state id="finance_open"><transition event="finance_pass" target="finance_done"/></state><final id="finance_done"/>
+    </state>
+  </parallel>
+  <final id="approved"/>
+</scxml>`);
 const port = 4471;
 const server = spawn("make", ["-s", "explore"], { env: { ...process.env, EXPLORE_PORT: port }, detached: true, stdio: ["ignore", "pipe", "inherit"] });
 let browser;
@@ -107,12 +120,21 @@ try {
     await details.getByRole("link", { name: "review", exact: true }).first().click();
     await details.getByText("when finished, then paid").waitFor();
     await accessible();
+    await page.goto(`http://localhost:${port}/#/chart/contract%401.0.0`);
+    await diagram.getByRole("link", { name: /^checks all parts at once, start/ }).getByText("checks", { exact: true }).click();
+    await details.getByText("All its parts are active at the same time.").waitFor();
+    const [checks, legal, finance] = [await box(/^checks/), await box(/^legal(?!_)/), await box(/^finance(?!_)/)];
+    for (const part of [legal, finance]) assert.ok(part.y > checks.y && part.y + part.height < checks.y + checks.height, "A part is drawn inside the parallel state");
+    assert.ok(legal.y + legal.height < finance.y || finance.y + finance.height < legal.y, "Parts are drawn next to each other, not over each other");
+    await accessible();
+    if (process.env.EXPLORE_SHOT) await page.screenshot({ path: `${process.env.EXPLORE_SHOT}-${viewport.width}.png` });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "The page is wider than the screen");
     assert.deepEqual(problems, []);
     await context.close();
   }
 } finally {
   rmSync(draft);
+  rmSync(parallel);
   await browser?.close();
   const stopped = once(server, "exit");
   process.kill(-server.pid, "SIGINT");

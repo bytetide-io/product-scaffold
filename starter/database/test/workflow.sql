@@ -1,7 +1,7 @@
 BEGIN;
 -- The rules every workflow gets from workflow.attach, shown with approvals on a chart
 -- that has substates. Copy the approach for your own workflow, not these cases.
-SELECT plan(28);
+SELECT plan(31);
 INSERT INTO workflow.chart VALUES ('approval', '10.0.0'), ('approval', '9.0.0');
 INSERT INTO workflow.state VALUES
   ('approval', '10.0.0', 'checking', '{review,checking}', true, false),
@@ -48,6 +48,10 @@ INSERT INTO app.approval_event(item_id, request_key, event) VALUES
   ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b3', 'pass');
 SELECT is((SELECT state FROM app.approval WHERE id = '00000000-0000-0000-0000-0000000000a1'), 'signing',
   'one statement can apply several steps in order');
+SELECT is(workflow.active_states('approval', '10.0.0', 'signing'), '{review,signing}', 'a command can ask which states hold');
+SELECT is(workflow.active_states('approval', '10.0.0', 'nowhere'), NULL, 'an unknown state holds nothing');
+SELECT throws_ok($$INSERT INTO workflow.state VALUES ('approval', '10.0.0', 'x', '{x}', false, false)$$,
+  '42501', 'permission denied for table state', 'a command cannot change a chart');
 SET LOCAL ROLE app_member;
 SELECT is(api.review('00000000-0000-0000-0000-0000000000a1', 'return', '00000000-0000-0000-0000-0000000000b2'), 'checking',
   'a retry returns its own result, not the current state');

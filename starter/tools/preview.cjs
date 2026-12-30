@@ -1,7 +1,7 @@
 // Offline preview of the same validated model used for SQL generation.
 const fs = require('node:fs')
 const path = require('node:path')
-module.exports = function preview(base, {initial, states, edges, parents, initials}) {
+module.exports = function preview(base, {states, edges, parents, parallels, initials, flat}) {
   const directory = '.chart-preview'
   fs.mkdirSync(directory, {recursive: true})
   const file = path.resolve(directory, base + '.html')
@@ -9,15 +9,15 @@ module.exports = function preview(base, {initial, states, edges, parents, initia
   const cards = parent => [...states].filter(([id]) => parents.get(id) === parent).map(([id, final]) => {
     const actions = edges.filter(e => e.from === id).map(e => e.event.startsWith('done.')
       ? '<p>When finished → ' + e.target + '</p>'
-      : '<button data-from="' + id + '" data-next="' + e.target + '">' + e.event + ' → ' + e.target + '</button>')
-    return '<section id="' + id + '"><small>' + (final ? 'Final' : initials.has(id) ? 'Initial' : 'State') +
+      : '<button data-from="' + id + '" data-event="' + e.event + '">' + e.event + ' → ' + e.target + '</button>')
+    return '<section id="' + id + '"><small>' + (parallels.has(id) ? 'All parts at once' : final ? 'Final' : initials.has(id) ? 'Initial' : 'State') +
       '</small><h2>' + id + '</h2>' + actions.join('') + cards(id) + '</section>'
   }).join('')
+  // The browser follows the same rows as the database.
   const model = {
-    parents: Object.fromEntries(parents),
-    first: Object.fromEntries([...initials].filter(id => parents.get(id)).map(id => [parents.get(id), id])),
-    finals: [...states].filter(([, final]) => final).map(([id]) => id),
-    done: Object.fromEntries(edges.filter(e => e.event.startsWith('done.')).map(e => [e.from, e.target]))
+    start: flat.states.find(s => s.start).id,
+    active: Object.fromEntries(flat.states.map(s => [s.id, s.active])),
+    next: Object.fromEntries(flat.transitions.map(t => [t.from + ' ' + t.event, t.to]))
   }
   fs.writeFileSync(file, `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -33,26 +33,23 @@ button:enabled{background:#135849;color:white;cursor:pointer}
 small{letter-spacing:.12em;text-transform:uppercase}output{overflow-wrap:anywhere}
 </style>
 <small>SCXML · local simulation</small><h1>${base}</h1>
-<p>Choose an event on the active state. No database calls are made.</p>
+<p>Choose an event on an active state. No database calls are made.</p>
 <main>${cards(null)}</main>
 <output aria-live="polite"></output><button id="reset">Reset</button>
 <script>
 const chart = ${JSON.stringify(model)}
 const trail = []
 function show(id) {
-  while (chart.first[id]) id = chart.first[id]
   trail.push(id)
-  const parent = chart.parents[id]
-  if (chart.finals.includes(id) && chart.done[parent]) return show(chart.done[parent])
-  const active = new Set()
-  for (let at = id; at; at = chart.parents[at]) active.add(at)
-  for (const node of document.querySelectorAll('section')) node.classList.toggle('active',active.has(node.id))
-  for (const b of document.querySelectorAll('[data-from]')) b.disabled = !active.has(b.dataset.from)
+  const active = chart.active[id]
+  for (const node of document.querySelectorAll('section')) node.classList.toggle('active',active.includes(node.id))
+  for (const b of document.querySelectorAll('[data-from]')) b.disabled = !active.includes(b.dataset.from)
   document.querySelector('output').textContent = trail.join(' → ')
 }
-for (const b of document.querySelectorAll('[data-next]')) b.onclick = () => show(b.dataset.next)
-document.querySelector('#reset').onclick = () => { trail.length = 0; show('${initial}') }
-show('${initial}')
+for (const b of document.querySelectorAll('[data-from]'))
+  b.onclick = () => show(chart.next[trail.at(-1) + ' ' + b.dataset.event])
+document.querySelector('#reset').onclick = () => { trail.length = 0; show(chart.start) }
+show(chart.start)
 </script></html>`)
   console.log('Open ' + file)
 }

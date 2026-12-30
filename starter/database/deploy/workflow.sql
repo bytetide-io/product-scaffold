@@ -3,9 +3,10 @@ CREATE SCHEMA workflow AUTHORIZATION app_owner;
 SET LOCAL ROLE app_owner;
 COMMENT ON SCHEMA workflow IS 'Statecharts as plain tables, shared by every workflow.';
 
--- make charts-generate writes these rows from charts/*.scxml. An item is always in
--- one innermost state, so substates are already resolved: each transition leads from
--- one such state to the next. A deployed version never changes.
+-- make charts-generate writes these rows from charts/*.scxml. An item always has one
+-- stored state. With parallel states that is a combination such as legal_done+finance_open.
+-- Substates are already resolved: each event leads from one stored state to the next.
+-- A deployed version never changes.
 CREATE TABLE workflow.chart (
   workflow text NOT NULL,
   version text NOT NULL CHECK (version ~ '^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$'),
@@ -15,7 +16,7 @@ CREATE TABLE workflow.state (
   workflow text NOT NULL,
   version text NOT NULL,
   state text NOT NULL,
-  path text[] NOT NULL CHECK (path[cardinality(path)] = state),
+  active text[] NOT NULL CHECK (cardinality(active) > 0),
   is_start boolean NOT NULL,
   is_final boolean NOT NULL,
   PRIMARY KEY (workflow, version, state),
@@ -37,7 +38,7 @@ CREATE TABLE workflow.transition (
   CHECK ((to_version <> version) = (event LIKE 'upgrade.%'))
 );
 COMMENT ON TABLE workflow.chart IS 'Every deployed version of every statechart. New items use the highest version.';
-COMMENT ON TABLE workflow.state IS 'States an item can be in. The path lists the states around it, outermost first.';
+COMMENT ON TABLE workflow.state IS 'States an item can be in. Active lists every chart state that holds then, including the states around the innermost ones.';
 COMMENT ON TABLE workflow.transition IS
   'Which event leads from a state to which other state. Upgrades to another version are transitions too.';
 
@@ -52,7 +53,8 @@ CREATE POLICY state_owner ON workflow.state TO app_owner USING (true);
 CREATE POLICY transition_owner ON workflow.transition TO app_owner USING (true);
 -- Definitions hold no product data. Offering events and resolving them needs only these.
 CREATE POLICY transition_read ON workflow.transition FOR SELECT TO app_member, app_member_command USING (true);
-GRANT SELECT ON workflow.transition TO app_member, app_member_command;
+CREATE POLICY state_read ON workflow.state FOR SELECT TO app_member, app_member_command USING (true);
+GRANT SELECT ON workflow.state, workflow.transition TO app_member, app_member_command;
 GRANT USAGE ON SCHEMA workflow TO app_member_command;
 
 -- Lets a page offer only events the chart accepts. Sending one checks again.
@@ -64,6 +66,17 @@ BEGIN ATOMIC
 END;
 COMMENT ON FUNCTION workflow.available_events(text, text, text) IS 'Events a state accepts from a user.';
 GRANT EXECUTE ON FUNCTION workflow.available_events(text, text, text) TO app_member;
+
+-- A combination of parallel states is stored under a joined name. This tells whether one
+-- of them holds, without taking the name apart: 'legal_done' = ANY (workflow.active_states(...)).
+CREATE FUNCTION workflow.active_states(p_workflow text, p_version text, p_state text) RETURNS text[]
+LANGUAGE sql STABLE
+BEGIN ATOMIC
+  SELECT active FROM workflow.state WHERE (workflow, version, state) = (p_workflow, p_version, p_state);
+END;
+COMMENT ON FUNCTION workflow.active_states(text, text, text) IS
+  'Every chart state that holds while an item is in this stored state.';
+GRANT EXECUTE ON FUNCTION workflow.active_states(text, text, text) TO app_member, app_member_command;
 
 -- The functions below run as triggers on an item table and its event table. Nobody
 -- can call them, and attach at the end connects them. Recording an event is the only

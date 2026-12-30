@@ -75,8 +75,8 @@ refused. A [concurrency test](starter/database/test/ci/approval_concurrency.sql)
 one transaction open while a retry and a second approval wait for its lock.
 
 A running item stays on its version of the chart until a migration moves it, which is
-one more recorded event. Charts can group steps into substates. Parallel states, timers
-and actions on entry are not supported.
+one more recorded event. Charts can group steps into substates and run several parts in
+parallel, such as a legal and a finance check. Timers and actions on entry are not supported.
 
 For a new workflow, start by deciding who can send each event, which states
 accept it, and what a retry should do. Those decisions become the

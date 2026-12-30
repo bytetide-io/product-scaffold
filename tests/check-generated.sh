@@ -26,6 +26,36 @@ done
 # The explorer must show this database and none of its rows.
 COMPOSE_PROJECT_NAME="$project" node "$(dirname "$0")/explore.mjs"
 
+# A chart with parallel states deploys, matches its own assertions and reverts.
+parallel=contract-1.0.0
+cat > "charts/$parallel.scxml" <<'XML'
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="contract" initial="checks">
+  <parallel id="checks">
+    <transition event="withdraw" target="withdrawn"/>
+    <transition event="done.state.checks" target="approved"/>
+    <state id="legal" initial="legal_open">
+      <state id="legal_open"><transition event="legal_pass" target="legal_done"/></state>
+      <final id="legal_done"/>
+    </state>
+    <state id="finance" initial="finance_open">
+      <state id="finance_open"><transition event="finance_pass" target="finance_done"/></state>
+      <final id="finance_done"/>
+    </state>
+  </parallel>
+  <final id="approved"/>
+  <final id="withdrawn"/>
+</scxml>
+XML
+node tools/charts.cjs generate
+for step in deploy verify; do migrate < "database/$step/chart_contract_1_0_0.sql"; done
+moves=$(sql -c "SELECT string_agg(from_state || ' ' || event || ' ' || to_state, ', ' ORDER BY from_state COLLATE \"C\", event COLLATE \"C\") FROM workflow.transition WHERE workflow = 'contract' AND event <> 'withdraw'")
+if [ "$moves" != 'legal_done+finance_open finance_pass approved, legal_open+finance_done legal_pass approved, legal_open+finance_open finance_pass legal_open+finance_done, legal_open+finance_open legal_pass legal_done+finance_open' ]; then
+  echo "Unexpected parallel transitions: $moves" >&2
+  exit 1
+fi
+migrate < database/revert/chart_contract_1_0_0.sql
+rm "charts/$parallel".* database/*/chart_contract_1_0_0.sql
+
 # The included guardrails file rolls back its transaction. Deliberately break
 # five rules in schemas the scaffold has never seen, then check their TAP output.
 report=$(sql <<'SQL'

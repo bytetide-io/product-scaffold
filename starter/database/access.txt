@@ -5,6 +5,7 @@ function api.finish_delivery(p_id uuid, p_lease uuid, p_status integer): runs as
 function api.review(p_id uuid, p_event text, p_request_key uuid): runs as app_member_command, callable by app_member
 function app.enqueue_approval(): runs as app_owner, callable by owner only. Owner rights reviewed: it copies only the keys of an event that was just accepted.
 function app.is_assignee(p_tenant uuid, p_reviewer text): runs as caller, callable by app_member, app_member_command
+function workflow.active_states(p_workflow text, p_version text, p_state text): runs as caller, callable by app_member, app_member_command
 function workflow.attach(p_workflow text, p_item regclass, p_event regclass): runs as caller, callable by owner only
 function workflow.available_events(p_workflow text, p_version text, p_state text): runs as caller, callable by app_member
 function workflow.guard_item(): runs as caller, callable by owner only
@@ -32,6 +33,7 @@ policy app.delivery_attempt attempt_command: allow ALL to app_dispatcher_command
 policy app.delivery_attempt attempt_owner: allow ALL to app_owner using true
 policy workflow.chart chart_owner: allow ALL to app_owner using true
 policy workflow.state state_owner: allow ALL to app_owner using true
+policy workflow.state state_read: allow SELECT to app_member, app_member_command using true
 policy workflow.transition transition_owner: allow ALL to app_owner using true
 policy workflow.transition transition_read: allow SELECT to app_member, app_member_command using true
 relation api.approvals: SELECT to app_anon
@@ -71,6 +73,8 @@ relation observability.items: owner app_owner, runs as owner
 relation observability.state_durations: SELECT to app_observer
 relation observability.state_durations: owner app_owner, runs as owner
 relation workflow.chart: owner app_owner, RLS forced
+relation workflow.state: SELECT to app_member
+relation workflow.state: SELECT to app_member_command
 relation workflow.state: owner app_owner, RLS forced
 relation workflow.transition: SELECT to app_member
 relation workflow.transition: SELECT to app_member_command

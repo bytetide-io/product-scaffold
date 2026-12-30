@@ -62,11 +62,11 @@ export function link(catalog, files = []) {
   return { ...catalog, uses, charts };
 }
 
-// The workflow schema holds only the states an item can rest in, each with the path of
-// states around it. The file it was generated from still shows the groups.
+// The workflow schema holds only what an item can rest in, each with every state that holds
+// then. The file it was generated from still shows the groups and the parallel parts.
 function nested(chart, file) {
-  if (!file || !chart.states.every((s) => s.path)) return chart;
-  const within = (id) => chart.states.filter((s) => s.path.includes(id)).reduce((sum, s) => sum + s.items, 0);
+  if (!file || !chart.states.every((s) => s.active)) return chart;
+  const within = (id) => chart.states.filter((s) => s.active.includes(id)).reduce((sum, s) => sum + s.items, 0);
   return { ...chart, states: file.states.map((s) => ({ ...s, items: within(s.id) })), transitions: file.transitions };
 }
 
@@ -80,6 +80,7 @@ export function fromFile(parsed, version) {
       id, final, items: null,
       // Products update their own parser separately. An older one only knows flat charts.
       parent: parsed.parents?.get(id) ?? null,
+      parallel: parsed.parallels?.has(id) ?? false,
       initial: parsed.initials?.has(id) ?? id === parsed.initial,
     })),
     transitions: parsed.edges.map((e) => ({ from: e.from, event: e.event, to: e.target })),

@@ -114,7 +114,7 @@ function chartDetails(c, stateId) {
     h("h2", {}, state ? `${c.name}: ${state.id}` : `${c.name} ${c.version}`),
     state && h("p", {}, h("a", { href: href("chart", c.id) }, `All of ${c.name} ${c.version}`)),
     !c.deployed && h("p", {}, h("span", { class: "badge" }, "not deployed"), " This version only exists as a file in charts/."),
-    state && h("p", {}, [state.initial && "Items start here.", state.final && (state.parent ? `Final: finishes ${state.parent}.` : "Final: nothing leaves this state.")].filter(Boolean).join(" ")),
+    state && h("p", {}, [state.parallel && "All its parts are active at the same time.", state.initial && "Items start here.", state.final && (state.parent ? `Final: finishes ${state.parent}.` : "Final: nothing leaves this state.")].filter(Boolean).join(" ")),
     state && c.deployed && h("p", {}, `${state.items} ${state.items === 1 ? "item is" : "items are"} here now.`),
     around.length ? section("Inside", list(around.map(stateLink))) : null,
     inside.length ? section("Substates", list(inside.map((s) => stateLink(s.id)))) : null,
@@ -150,7 +150,7 @@ function databaseDiagram(selected) {
 function chartDiagram(c, stateId) {
   const boxes = c.states.map((s) => ({
     id: s.id, parent: s.parent, href: `${href("chart", c.id)}/${encodeURIComponent(s.id)}`, title: s.id, kind: `state${s.final ? " final" : ""}`,
-    lines: [[s.initial && "start", s.final && "final"].filter(Boolean).join(", "), s.items == null ? "" : `${s.items} now`].filter(Boolean),
+    lines: [[s.parallel && "all parts at once", s.initial && "start", s.final && "final"].filter(Boolean).join(", "), s.items == null ? "" : `${s.items} now`].filter(Boolean),
   }));
   const arrows = c.transitions.map((t) => ({ from: t.from, to: t.to, label: eventName(t.event), kind: "moves" }));
   return [boxes, arrows, { label: `Statechart ${c.name} ${c.version}`, selected: stateId }];

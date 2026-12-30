@@ -87,9 +87,10 @@ exception for one file, or a package outside the approved stack, in
 
 Start with the [diagram](charts/approval-1.0.0.md) and [SCXML](charts/approval-1.0.0.scxml).
 CI checks the deployed states and transitions against SCXML. Use a visual SCXML editor
-for layout or open the generated Markdown on GitHub. States, substates, finals and
-single-event transitions with simple identifiers are supported. Guards, parallel states,
-timers, executable content and editor metadata fail validation. Keep layout metadata out of the source file.
+for layout or open the generated Markdown on GitHub. States, substates, parallel states,
+finals and single-event transitions with simple identifiers are supported. Guards, timers,
+executable content and editor metadata fail validation. Keep layout metadata out of the
+source file.
 
 Use substates when several steps share an event. Here `withdraw` works from both steps,
 and the review ends in `approved` once a substate reaches `signed`:
@@ -111,9 +112,39 @@ The rules, which `make charts-validate` checks and explains:
 - An event name cannot repeat inside a state that already accepts it, and cannot be `done` or `error`.
 - Every state can be reached from the start.
 
-An item is always in one innermost state. The generator resolves the groups, so the
-database holds one row for each event an innermost state accepts, and `done.state.NAME`
-never reaches it.
+Use a parallel state when people work on the same item independently. Here legal and
+finance can finish in any order, and the item is approved once both have:
+
+```xml
+<parallel id="checks">
+  <transition event="withdraw" target="withdrawn"/>
+  <transition event="done.state.checks" target="approved"/>
+  <state id="legal" initial="legal_open">
+    <state id="legal_open"><transition event="legal_pass" target="legal_done"/></state>
+    <final id="legal_done"/>
+  </state>
+  <state id="finance" initial="finance_open">
+    <state id="finance_open"><transition event="finance_pass" target="finance_done"/></state>
+    <final id="finance_done"/>
+  </state>
+</parallel>
+```
+
+- A parallel state has at least two parts, each a state with steps of its own. All parts start at once.
+- An event moves every part that accepts it. An event on the parallel state leaves all parts.
+- A chart can reach at most 500 combinations. Parts that never wait for each other belong in separate workflows.
+
+The generator resolves groups and parallel parts, so an item always has one stored state.
+That is the innermost state, or the active ones joined in chart order, such as
+`legal_done+finance_open`. Never take that name apart. Ask whether one part holds:
+
+```sql
+'legal_done' = ANY (workflow.active_states('contract', version, state))
+```
+
+Events of one item wait for each other, so two people who finish the last two parts at the
+same moment both succeed and the item is approved once. The chart does not say who may
+send which event. If only finance may send `finance_pass`, check that in the command.
 
 1. Add a new version under charts/NAME-X.Y.Z.scxml. Keep earlier versions intact.
 2. Run `make charts-validate charts-preview` and open the printed HTML file to step through events offline.

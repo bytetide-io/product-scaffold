@@ -17,7 +17,7 @@ WITH item_tables AS (
 )
 SELECT coalesce(jsonb_agg(jsonb_build_object(
     'name', c.workflow, 'version', c.version, 'deployed', true,
-    'states', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', s.state, 'path', s.path, 'parent', NULL,
+    'states', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', s.state, 'active', s.active, 'parent', NULL,
         'initial', s.is_start, 'final', s.is_final, 'items', coalesce((SELECT sum(n.items) FROM counts n
           WHERE (n.workflow, n.version, n.state) = (s.workflow, s.version, s.state)), 0)
       ) ORDER BY s.is_start DESC, s.is_final, s.state), '[]')
