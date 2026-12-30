@@ -60,13 +60,13 @@ a worker, so it cannot slow down everyone else's requests.
 
 ## Why statecharts belong in the database
 
-Consider the [approval example](starter/database/deploy/approval.sql).
+Consider the [approval example](starter/database/schema/app/approval.sql).
 A reviewer sends an `approve` event with a request key. The database looks the event up
 in the statechart, which `make charts-generate` turns from a standard SCXML file into plain
 rows. An approval can move from `pending` to `approved`, and `approved` is final.
 
 Recording the event is the only way to move the approval. The command role can insert an
-event and nothing else. [Shared triggers](starter/database/deploy/workflow.sql) lock the
+event and nothing else. [Shared triggers](starter/database/schema/workflow/attach.sql) lock the
 approval, check that the caller may see it, look up the transition and move it. Even the
 table owner cannot change the state without an event, or edit the history. Erasing
 an item erases its history too.
@@ -132,6 +132,11 @@ agent misses an instruction.
 - `make setup` turns on a [pre-commit hook](starter/.githooks/pre-commit) that runs
   the checks which need no database or browser. `make audit` fails CI when code
   we ship or call has a known serious vulnerability.
+- [database/schema](starter/database/schema) holds one current file per table, view and
+  function, so people and agents never rebuild the present from migration history.
+  `make migration` writes the Sqitch change from an edited file. CI builds one database from
+  the files and one from the migrations and fails if they differ, including in owners,
+  grants and access rules.
 - `make ci` deploys, reverts and redeploys migrations in a disposable
   environment, then exercises the database, the HTTP API and one browser journey. Product teams add
   tests for the business rules only they can define.
