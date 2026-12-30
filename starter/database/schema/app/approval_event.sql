@@ -25,6 +25,6 @@ CREATE POLICY event_assigned ON app.approval_event TO app_member_command
   USING (EXISTS (SELECT FROM app.approval a WHERE a.id = item_id));
 -- A command names the item, the key and the event. The statechart fills in the rest.
 GRANT SELECT, INSERT (item_id, request_key, event) ON app.approval_event TO app_member_command;
-CREATE TRIGGER approval_delivery AFTER INSERT ON app.approval_event
+CREATE TRIGGER approval_notification AFTER INSERT ON app.approval_event
 FOR EACH ROW WHEN (NEW.to_state = 'approved' AND NEW.from_state <> 'approved')
 EXECUTE FUNCTION app.enqueue_approval();

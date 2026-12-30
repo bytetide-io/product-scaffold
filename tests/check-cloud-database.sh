@@ -22,6 +22,7 @@ sql -c 'CREATE DATABASE product OWNER cloudadmin'
 job() { docker run --rm --network "$tag" -e PGHOST="$tag" -e PGDATABASE=product "$@"; }
 roles() {
   job -e PGUSER=cloudadmin -e PGPASSWORD=admin -e AUTHENTICATOR_PASSWORD="it's $1" -e MIGRATOR_PASSWORD="$1" \
+    -e WORKER_PASSWORD="$1" \
     --entrypoint psql "$tag" -Xq -f init/00-roles.sql
 }
 roles first
@@ -29,6 +30,7 @@ roles first
 roles second
 job -e PGUSER=app_migrator -e PGPASSWORD=second --entrypoint sqitch "$tag" deploy --verify db:pg:
 job -e PGUSER=api_authenticator -e PGPASSWORD="it's second" --entrypoint psql "$tag" -Xqc 'SET ROLE app_anon; SELECT * FROM api.approvals' >/dev/null
+job -e PGUSER=app_worker -e PGPASSWORD=second --entrypoint psql "$tag" -Xqc "SELECT worker.claim('{}')" >/dev/null
 if [ "$(sql -d product -c "SELECT pg_has_role('cloudadmin', 'app_migrator', 'SET')")" != f ]; then
   echo 'The administrator kept the rights of the migration role' >&2
   exit 1

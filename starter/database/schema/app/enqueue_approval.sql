@@ -1,9 +1,9 @@
--- Runs as the owner, because the role that records an event may not write to the outbox.
+-- Runs as the owner, because the role that records an event may not write to the queue.
 -- Moving an approved item to a new chart version must not notify anyone again.
 CREATE FUNCTION app.enqueue_approval() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  INSERT INTO app.delivery(approval_id, request_key) VALUES (NEW.item_id, NEW.request_key);
+  INSERT INTO app.job(kind, item_id, request_key) VALUES ('approval_notification', NEW.item_id, NEW.request_key);
   RETURN NULL;
 END;
 $$;

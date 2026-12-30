@@ -10,5 +10,5 @@ COMMENT ON TABLE app.feature IS
 ALTER TABLE app.feature ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.feature FORCE ROW LEVEL SECURITY;
 CREATE POLICY feature_owner ON app.feature TO app_owner USING (true);
-CREATE POLICY feature_command ON app.feature FOR SELECT TO app_dispatcher_command USING (true);
-GRANT SELECT ON app.feature TO app_dispatcher_command;
+CREATE POLICY feature_worker ON app.feature FOR SELECT TO app_worker_command USING (true);
+GRANT SELECT ON app.feature TO app_worker_command;

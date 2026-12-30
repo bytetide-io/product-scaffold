@@ -13,7 +13,7 @@ ci db-roundtrip:
 	tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/scaffold-ci-XXXXXXXXXXXX"); \
 	project=$$(basename "$$tmp" | tr '[:upper:]' '[:lower:]'); \
 	rmdir "$$tmp"; \
-	export API_PORT=; \
+	export API_PORT= DB_PORT=; \
 	compose() { $(COMPOSE) -p "$$project" "$$@"; }; \
 	trap 'compose down --volumes' EXIT; \
 	compose up -d --wait db; \
@@ -25,17 +25,17 @@ ci db-roundtrip:
 			COMPOSE_PROJECT_NAME="$$project" node .scaffold/db/schema.mjs check; \
 		fi; \
 		if [ -n "$(CI_DB_CHECK_TARGET)" ]; then \
-			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= $(CI_DB_CHECK_TARGET); \
+			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= DB_PORT= $(CI_DB_CHECK_TARGET); \
 		fi; \
-		$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= db-test refusal-tests; \
+		$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= DB_PORT= db-test refusal-tests; \
 		if [ -n "$(wildcard database/test/ci/*.sql)" ]; then \
 			compose exec -T db sh -ec 'pg_prove -U postgres -d starter /tests/ci/*.sql'; \
 		fi; \
 		if [ -n "$(CI_API_TEST_TARGET)" ]; then \
-			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= $(CI_API_TEST_TARGET); \
+			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= DB_PORT= $(CI_API_TEST_TARGET); \
 		else \
 			compose up -d api; \
-			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= api-test; \
+			$(MAKE_COMMAND) COMPOSE_PROJECT_NAME="$$project" API_PORT= DB_PORT= api-test; \
 		fi; \
 	fi
 

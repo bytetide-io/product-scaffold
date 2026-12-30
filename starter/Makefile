@@ -1,6 +1,7 @@
 SHELL := /bin/sh
 API_PORT ?= 3300
-export API_PORT
+DB_PORT ?= 5433
+export API_PORT DB_PORT
 COMPOSE := docker compose --env-file .scaffold/images.env
 SQITCH := $(COMPOSE) run --rm -T sqitch
 GO := go
@@ -127,8 +128,9 @@ ci-approval-api-test:
 	$(COMPOSE) up -d api; \
 	$(MAKE_COMMAND) api-test; \
 	address=$$($(COMPOSE) port api 3000); \
+	database=$$($(COMPOSE) port db 5432); \
 	fixture=$$($(PSQL) < tools/http-fixture.sql); \
-	API_URL="http://$$address" APPROVAL_FIXTURE="$$fixture" node tools/http-test.cjs; \
+	API_URL="http://$$address" PGPORT="$${database##*:}" APPROVAL_FIXTURE="$$fixture" node tools/http-test.cjs; \
 	session=$$(SESSION="$$($(PSQL) < tools/dev-session.sql)" WEB_URL= node tools/dev-session.cjs); \
 	cd web && VITE_API_URL="http://$$address" SESSION_HASH="$${session#Open }" npx --no-install playwright test --project journey
 
@@ -137,7 +139,9 @@ inspect:
 	@ls database/test/*.sql
 
 schema:
-	@$(COMPOSE) exec -T db pg_dump -U postgres -d starter --schema-only -n app -n api
+	@$(COMPOSE) exec -T db pg_dump -U postgres -d starter --schema-only -n app -n api -n worker
 
+# Runs jobs from the development database. Set PROVIDER_URL first.
 worker:
-	cd go && $(GO) run ./cmd/worker
+	cd go && PGHOST=127.0.0.1 PGPORT=$(DB_PORT) PGDATABASE=starter PGUSER=app_worker PGPASSWORD=local-worker-only \
+		$(GO) run ./cmd/worker

@@ -4,7 +4,9 @@
 set -eu
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/scaffold-schema-XXXXXXXXXXXX")
 COMPOSE_PROJECT_NAME=$(basename "$tmp" | tr '[:upper:]' '[:lower:]')
-export COMPOSE_PROJECT_NAME
+# Leave the port of a running development database alone.
+DB_PORT=
+export COMPOSE_PROJECT_NAME DB_PORT
 trap 'docker compose --env-file .scaffold/images.env down --volumes >/dev/null 2>&1; cd /; rm -rf "$tmp"' EXIT
 git clone --quiet . "$tmp/project"
 cd "$tmp/project"
@@ -198,9 +200,9 @@ reset
 echo 'CREATE RULE keep AS ON DELETE TO app.feature DO INSTEAD NOTHING;' >> database/schema/app/feature.sql
 refuse 'rule app.feature keep' check
 reset
-sql -c 'ALTER TABLE app.feature SET UNLOGGED'
-refuse 'relation app.feature: storage' check
-sql -c 'ALTER TABLE app.feature SET LOGGED'
+sql -c 'ALTER TABLE app.job_attempt SET UNLOGGED'
+refuse 'relation app.job_attempt: storage' check
+sql -c 'ALTER TABLE app.job_attempt SET LOGGED'
 echo 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA app TO app_observer;' > database/schema/app/all.sql
 refuse 'ON ALL does not belong in a schema file' check
 reset

@@ -218,10 +218,11 @@ the right foreign keys. Then:
   that follows the item, as `event_assigned` does.
 - Give a new command role `USAGE` on `workflow`, a policy and `SELECT` on `workflow.transition`,
   and only the grants that app_member_command has.
-- A command is one insert and one select, as in `api.review`. Side effects such as a delivery
-  start from an AFTER trigger on the event table. PostgreSQL runs triggers by name, so begin the
+- A command is one insert and one select, as in `api.review`. Side effects such as a
+  notification start from an AFTER trigger on the event table. PostgreSQL runs triggers by name, so begin the
   name with a letter to run after the item has moved.
-- To erase an item, first delete what else points to it, such as its assignment and deliveries.
+- To erase an item, first delete what else points to it, such as its assignment, and its rows
+  in `app.job`, which no foreign key protects.
   Then delete the item, which takes its history along. History cannot be edited or deleted alone.
 - Add the workflow to `observability.items` and `observability.item_events`.
 - Run `make migration NAME=add_workflow_name` as above.
@@ -235,8 +236,8 @@ browser roles in `tools/contracts.sql`.
 
 ## Change who can access data
 
-API commands run as `app_member_command` or `app_dispatcher_command`. These roles own
-no tables, so row-level security applies inside the commands too. The policies on
+API commands run as `app_member_command`, and the worker's as `app_worker_command`. These
+roles own no tables, so row-level security applies inside the commands too. The policies on
 `app.assignment` and `app.approval` decide who may see an approval and send it events. Run
 `make access` after changing roles, grants, policies or functions, then review
 the difference in `database/access.txt`. CI fails if you skip it.
@@ -257,35 +258,90 @@ table waits behind them. If `make db-deploy` stops on a lock timeout, run it aga
 The same script sets up Cloud SQL, so production gets the same limits. They limit the time of each request, not the number of requests. Put a proxy
 with a rate limit in front of PostgREST before you open it to the internet.
 
-## Deliver an approval notification
+## Run background jobs
+
+Anything that takes seconds or calls another service is a job. SQL queues it in the same
+transaction as the change that needs it, so you never get one without the other. The worker
+looks for due jobs every 20 milliseconds, does them and reports back. PostgreSQL decides
+what happens next.
+
+The sample job tells a provider about each approval. To try it, run
+`PROVIDER_URL=http://127.0.0.1:9000 make worker` with something listening there.
+PROVIDER_TOKEN is optional. Use HTTPS outside loopback.
+
+### Add a background job
+
+Follow `database/deploy/approval_notification.sql`. Write the trigger and its function in
+`database/schema`, run `make migration`, then add the rows from step 1 to the new change,
+and their removal to its revert script:
+
+1. Add a switch and the kind. The defaults run 10 at once per worker, allow five attempts of
+   up to 10 minutes each, and keep finished jobs for 30 days.
+
+   ```sql
+   INSERT INTO app.feature (name, enabled, purpose) VALUES ('invoice_pdf', true, 'Make a PDF of each invoice.');
+   INSERT INTO app.job_kind (kind, slots, time_limit) VALUES ('invoice_pdf', 4, '30 minutes');
+   ```
+2. Queue it from a trigger or a private function that runs as the table owner:
+
+   ```sql
+   INSERT INTO app.job (kind, item_id, request_key) VALUES ('invoice_pdf', NEW.id, NEW.request_key);
+   ```
+
+   The same kind, item and request key are accepted once. Set `due_at` to start later. Put
+   references in `payload`, not personal data, because jobs outlive what they are about.
+3. Add a handler to the map in `go/cmd/worker/main.go`. It returns an HTTP status, also when no
+   HTTP is involved:
+
+   | Status | Means | Then |
+   |---|---|---|
+   | 200 to 299 | Done | The result is stored |
+   | 0, 408, 429, 500 and up | Try again | After 10 seconds, then twice as long each time, up to an hour |
+   | Anything else, such as 422 | Trying again cannot help | The job fails |
+
+4. If the job brings back a result, check and use it in an AFTER UPDATE trigger on `app.job`
+   for that kind, when its status becomes `done`. It commits together with the job. If it raises
+   an error, the job fails and nothing is stored.
+5. Test in SQL that the right change queues the job once, and that a wrong result is refused.
+
+**A job can run twice.** A worker can die after the work is done and before it reports. The
+job's ID stays the same on every try, so pass it on as an idempotency key. Do not
+automatically replay an operation that is not repeatable without reconciliation.
+
+### Limits and pausing
+
+Limits live in `app.job_kind` and take effect at once. Each kind has its own slots, so
+a backlog of slow jobs never holds up another kind. A worker renews its lease while it works, so a
+job may run for hours if `time_limit` allows it. When a worker dies, another takes over
+within the lease, 30 seconds by default. At shutdown a worker gives its jobs 8 seconds,
+then hands them back, which counts as an attempt.
+
+To pause one kind while the rest keeps working, run this as app_migrator. Its jobs wait
+until you turn it on again:
+
+```sql
+UPDATE app.feature SET enabled = false WHERE name = 'approval_notification';
+```
+
+To do more at once, raise `slots` or run more workers. Each worker holds up to 5
+database connections.
+
+The worker signs in to PostgreSQL directly as `app_worker`. That login can call the
+commands in the `worker` schema and read no table. They are not reachable over HTTP.
+
+The worker logs worker.metrics() every minute, and [the alerts](infra/README.md#when-an-alert-arrives)
+watch recently_failed and oldest_seconds. Match its log lines with `app.job_attempt` by job. A
+closed attempt without a status means the lease ran out. Compare with the
+provider's records before manual recovery. The rollback refuses to discard job history.
+
+## Sign in to the API
 
 PostgREST accepts signed JWTs when PGRST_JWT_SECRET is set before starting the API.
 Use a dedicated issuer for this API. Only trusted issuers may choose role, sub and tenant.
 An app_member calls POST /rpc/review with p_id, p_event and p_request_key.
 An administrator must first assign that approval in app.assignment to the matching
 tenant UUID and subject. Public samples remain public.
-Never grant a command role to the authenticator.
-
-Set API_URL, DISPATCHER_JWT (role app_dispatcher) and PROVIDER_URL, then run
-`make worker`. PROVIDER_TOKEN is optional. Use HTTPS outside loopback. The provider
-receives approval_id and event, plus a stable Idempotency-Key. Use a provider that
-deduplicates that key across the retry window. Delivery is at least once. Do not
-automatically replay an ambiguous non-idempotent operation without reconciliation.
-
-The example retries network failures, 408, 429 and 5xx after 10, 20, 40 and 80 seconds.
-A crashed worker's lease expires after one minute. Five attempts exhaust the budget.
-These are starter choices. Adapt them to the provider's retention and retry contract.
-The worker logs api.delivery_metrics() every minute, and [the alerts](infra/README.md#when-an-alert-arrives)
-watch recently_failed and oldest_seconds. To pause sending while the rest of the product keeps
-working, run this as app_migrator. Jobs wait in the queue until you turn it on again:
-
-```sql
-UPDATE app.feature SET enabled = false WHERE name = 'deliveries';
-```
-
-Correlate worker JSON logs by job with app.delivery_attempt.
-A null status on a closed attempt indicates lease expiry. Reconcile with provider records
-before manual recovery. The rollback refuses to discard assignments or notification history.
+Never grant a command role or app_worker to the authenticator.
 
 ## Diagnose a workflow
 
@@ -302,18 +358,17 @@ Start with health, then use the item from a failures row in trace. The commands 
 JSON document to stdout. Query errors exit nonzero. A missing item returns
 `found: false`. Bare `scaffold inspect` retains the developer schema report.
 
-- Health counts items that have not reached a final state. Delivery
-  counters describe the current database, including lifetime failed and sent
-  totals. Ready excludes pending retries whose backoff has not elapsed.
+- Health counts items that have not reached a final state. Job
+  counters cover open jobs and every failed one. Finished jobs are left out. Ready excludes pending retries whose backoff has not elapsed.
 - Inspect groups observed visits by version and state. Duration means exclude
   open visits. A final state can remain open without representing pending work.
 - Failures returns up to 100 failed jobs ordered by creation time. Trace returns
   the newest 100 entries per history with a truncation flag. State and event
   timestamps can tie, so order events by seq. The histories show committed operations only.
-- Follow delivery_id into worker JSON logs and X-Correlation-ID on provider and
-  acknowledgment requests. This ID survives retries. Provider latency and
-  acknowledgment latency are separate. A missing acknowledgment leaves the
-  provider effect uncertain. HTTP status 0 means a transport failure.
+- Follow job_id into worker JSON logs and X-Correlation-ID on provider
+  requests. This ID survives retries. run_ms is the work and ack_ms the report
+  to the database. A missing report leaves the provider effect uncertain.
+  Status 0 means that nobody answered.
   Gateway request IDs cover individual gateway calls. Browser requests to
   PostgREST bypass the gateway.
 
@@ -321,7 +376,7 @@ The JSON commands use the local Docker socket and the app_observer database
 login with read-only transactions and a five-second statement timeout. These
 are cross-tenant operator diagnostics. Never expose the observability schema
 through PostgREST or grant this role to an API identity. Workflow and event
-names must not contain customer data. Views omit payloads, assignments,
+names must not contain customer data. Views omit payloads, results, assignments,
 request keys and lease tokens. Production operators should use approved
 read-only connections and the same SQL projections. Review query costs on
 large datasets before polling, since aggregates read historical data.

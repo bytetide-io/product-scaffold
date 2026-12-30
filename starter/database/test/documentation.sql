@@ -1,4 +1,4 @@
--- Say why each table, view and API command exists, next to where it is created:
+-- Say why each table, view and command exists, next to where it is created:
 --   COMMENT ON TABLE app.invoice IS 'What a customer owes, and by when.';
 -- PostgREST publishes the api comments and make explore shows all of them.
 BEGIN;
@@ -11,7 +11,7 @@ SELECT is_empty($$
 $$, 'every table and view has a comment');
 SELECT is_empty($$
   SELECT p.oid::regprocedure FROM pg_proc p
-  WHERE p.pronamespace = 'api'::regnamespace AND obj_description(p.oid, 'pg_proc') IS NULL
-$$, 'every API command has a comment');
+  WHERE p.pronamespace IN ('api'::regnamespace, 'worker'::regnamespace) AND obj_description(p.oid, 'pg_proc') IS NULL
+$$, 'every command has a comment');
 SELECT * FROM finish();
 ROLLBACK;

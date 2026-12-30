@@ -8,6 +8,9 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/scaffold-test-XXXXXXXXXXXX")
 project=$(basename "$tmp" | tr '[:upper:]' '[:lower:]')
 rmdir "$tmp"
 compose() { docker compose --env-file .scaffold/images.env -p "$project" "$@"; }
+# Leave the port of a running development database alone.
+DB_PORT=
+export DB_PORT
 trap 'compose down --volumes' EXIT
 # Migrations run as the deploying role, which is not a superuser.
 migrate() { compose exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U app_migrator -d starter "$@"; }
@@ -246,7 +249,7 @@ fi
   <final id="closed"/>
 </scxml>
 XML
-  printf 'chart_approval_2_0_0 [delivery]\nchart_signoff_1_0_0 [delivery]\n' > database/sqitch.plan
+  printf 'chart_approval_2_0_0 [approval]\nchart_signoff_1_0_0 [approval]\n' > database/sqitch.plan
   node "$root/tools/charts.cjs" generate
   node "$root/tools/charts.cjs" check
   cd "$root"
@@ -317,8 +320,7 @@ INSERT INTO app.assignment
 SELECT id,'00000000-0000-0000-0000-000000000001','alex' FROM app.approval WHERE public_sample;
 SET request.jwt.claims = '{"sub":"alex","tenant":"00000000-0000-0000-0000-000000000001"}';
 SELECT api.review(id,'approve',gen_random_uuid()) FROM app.approval WHERE public_sample;
-WITH job AS (SELECT api.claim_delivery() AS value)
-SELECT api.finish_delivery((value->>'id')::uuid,(value->>'lease')::uuid,400) FROM job;
+SELECT worker.finish(id,lease,400) FROM worker.claim('{"approval_notification":0}');
 SQL
 (
   export COMPOSE_PROJECT_NAME="$project"
@@ -330,19 +332,19 @@ const {execFileSync} = require('node:child_process')
 const assert = require('node:assert/strict')
 function read(...args) {
   const raw = execFileSync(process.env.TEST_CLI,[...args,'--json'],{encoding:'utf8'})
-  assert.doesNotMatch(raw,/"(token|lease|request_key|data|reviewer|approval_id)":/)
+  assert.doesNotMatch(raw,/"(token|lease|request_key|data|reviewer|payload)":/)
   return JSON.parse(raw)
 }
 const health = read('health')
-assert.equal(health.delivery.failed,1)
+assert.equal(health.jobs.failed,1)
 assert.equal(health.active_items,1)
 const failed = read('failures').failures
 assert.equal(failed.length,1)
 const job = failed[0]
 assert.equal(job.item,process.env.TEST_ITEM)
 const trace = read('trace','--item',job.item)
-assert.equal(trace.deliveries[0].delivery_id,job.delivery_id)
-assert.equal(trace.deliveries[0].history[0].http_status,400)
+assert.equal(trace.jobs[0].job_id,job.job_id)
+assert.equal(trace.jobs[0].history[0].status_code,400)
 assert.ok(trace.events.some(event=>event.event==='approve'))
 assert.ok(trace.states.some(state=>state.state==='approved'))
 assert.equal(read('trace','--item','00000000-0000-0000-0000-000000000000').found,false)

@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(15);
+SELECT plan(12);
 SELECT set_config('test.mine', id::text, true) FROM app.approval WHERE public_sample;
 SELECT set_config('test.other', id::text, true) FROM app.approval WHERE NOT public_sample;
 INSERT INTO app.assignment VALUES
@@ -23,10 +23,6 @@ SET LOCAL ROLE app_member;
 SELECT is_empty('SELECT * FROM api.my_approvals', 'api.my_approvals hides everything without claims');
 SELECT throws_ok($$SELECT api.review(current_setting('test.mine')::uuid, 'approve', gen_random_uuid())$$,
   'PT403', 'item unavailable', 'api.review refuses missing claims');
-SELECT throws_ok($$SELECT api.finish_delivery(gen_random_uuid(), gen_random_uuid(), 200)$$,
-  '42501', 'permission denied for function finish_delivery', 'api.finish_delivery refuses a reviewer');
-SELECT throws_ok('SELECT api.delivery_metrics()',
-  '42501', 'permission denied for function delivery_metrics', 'api.delivery_metrics refuses a reviewer');
 SELECT is_empty('SELECT * FROM api.careless_list()', 'a careless command returns nothing without claims');
 SET LOCAL request.jwt.claims = '{"sub":"alex","tenant":"not-a-uuid"}';
 SELECT is_empty('SELECT * FROM api.my_approvals', 'a malformed tenant matches nothing');
@@ -44,8 +40,6 @@ SELECT throws_ok('SELECT api.careless_reset()', '42501', 'permission denied for 
 SELECT is(api.review(current_setting('test.mine')::uuid, 'approve', gen_random_uuid()), 'approved', 'the assigned reviewer can approve');
 SELECT results_eq('SELECT state, events FROM api.my_approvals', $$VALUES ('approved', '{}'::text[])$$,
   'a final approval offers no events');
-SET LOCAL ROLE app_dispatcher;
-SELECT throws_ok('SELECT * FROM api.my_approvals', '42501', 'permission denied for view my_approvals', 'the dispatcher cannot list approvals');
 SET LOCAL ROLE app_anon;
 SELECT throws_ok('SELECT * FROM api.my_approvals', '42501', 'permission denied for view my_approvals', 'anonymous users cannot list assignments');
 RESET ROLE;

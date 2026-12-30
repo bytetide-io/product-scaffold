@@ -18,6 +18,13 @@
   processes that wait hours for a deadline. Queue the job in SQL, do the work
   in a worker, and report the result to a command that checks it before
   storing it. The rule about who may ask and what counts as valid stays in SQL.
+- Where `app.job` exists, use it for all background work, and follow "Add a
+  background job" in the README. Queue the job in the transaction that needs it.
+  Give each kind its own row in `app.job_kind` and its own switch. Any job can run
+  twice, so make its effect repeatable with the job's ID. Never add a second
+  queue, a timer in Go or a retry loop around a provider.
+- The worker signs in to PostgreSQL as a role that can only call the commands in
+  the `worker` schema. Never grant that role a table, a view or another schema.
 - Expose reads as security-invoker views and writes as explicit functions in
   the PostgREST `api` schema. Keep tables in private schemas and require
   enabled and forced RLS on every application table. Grant callers only the
@@ -44,7 +51,7 @@
 - Use a statechart when a business rule decides which step comes next, or when
   people send the events. Test accepted and refused events and access as each
   applicable role. A status column is enough for internal mechanics such as
-  the delivery queue's leases and retries, if a CHECK lists its values, only
+  the job queue's leases and retries, if a CHECK lists its values, only
   its own commands can write it and tests cover the refused changes.
 - Where the `workflow` schema exists, an item moves only when a command inserts into its
   event table. Give a new workflow an item table, an event table and one call to
@@ -73,14 +80,14 @@
   application before deploying new code.
 - Use Go only for work PostgreSQL cannot or should not perform, such as
   external network calls, protocol handling, the long work above and tooling.
-  Identify that constraint in the PR. For example, SQL queues a delivery,
+  Identify that constraint in the PR. For example, SQL queues a job,
   Go contacts the provider and reports the response to a command, and SQL
   decides whether to retry. Never mirror rules in a handler or worker.
 - React collects input, calls PostgREST and renders results. Get permitted
   actions and derived values from SQL. The command must recheck permission
   and current state even when the UI offered the action. Before working in
   `web/`, read [the frontend rules](frontend.md). `make web-check` enforces them.
-- Derive diagnostics from existing workflow and delivery records. Keep operator
+- Derive diagnostics from existing workflow and job records. Keep operator
   views private. Log stable correlation IDs and timings, never payloads,
   credentials, request keys or lease tokens.
 - Describe each table, view and API command with COMMENT ON in the migration
