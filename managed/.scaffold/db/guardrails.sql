@@ -147,7 +147,9 @@ SELECT is_empty($$
         SELECT oid FROM pg_temp.api_callers
         UNION SELECT f.proowner FROM pg_proc f
         WHERE f.pronamespace = 'api'::regnamespace AND f.prosecdef
-      ) reader WHERE reader.oid <> c.relowner AND has_any_column_privilege(reader.oid, c.oid, 'SELECT')
+      ) reader WHERE reader.oid <> c.relowner AND (
+        has_any_column_privilege(reader.oid, c.oid, 'SELECT, INSERT, UPDATE')
+        OR has_table_privilege(reader.oid, c.oid, 'DELETE'))
     ) AND coalesce(obj_description(c.oid, 'pg_class'), '') !~ 'Owner rights reviewed: \S'
 $$, 'functions and views with a table owner''s rights check access themselves and say so in a comment starting "Owner rights reviewed:"');
 
