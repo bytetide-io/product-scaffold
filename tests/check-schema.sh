@@ -200,9 +200,9 @@ reset
 echo 'CREATE RULE keep AS ON DELETE TO app.feature DO INSTEAD NOTHING;' >> database/schema/app/feature.sql
 refuse 'rule app.feature keep' check
 reset
-sql -c 'ALTER TABLE app.feature SET UNLOGGED'
-refuse 'relation app.feature: storage' check
-sql -c 'ALTER TABLE app.feature SET LOGGED'
+sql -c 'ALTER TABLE app.job_attempt SET UNLOGGED'
+refuse 'relation app.job_attempt: storage' check
+sql -c 'ALTER TABLE app.job_attempt SET LOGGED'
 echo 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA app TO app_observer;' > database/schema/app/all.sql
 refuse 'ON ALL does not belong in a schema file' check
 reset
