@@ -41,13 +41,19 @@ async function dispatch(worker) {
     let logs = ''
     child.stdout.setEncoding('utf8').on('data', chunk => { logs += chunk })
     const deadline = Date.now() + 15000
-    while ((await rpc('delivery_metrics',worker,{})).sent !== 2 || !logs.includes('\n')) {
+    while ((await rpc('delivery_metrics',worker,{})).sent !== 2 || !logs.includes('"msg":"delivery"')) {
       assert.ok(Date.now() < deadline && child.exitCode === null,'worker did not finish')
       await wait(100)
     }
     assert.equal(deliveries.length,1)
     assert.equal(deliveries[0].correlation,deliveries[0].key)
-    const log = JSON.parse(logs.split('\n')[0])
+    const lines = logs.split('\n').filter(Boolean).map(line => JSON.parse(line))
+    // The alerts in Terraform read these fields.
+    const { metrics } = lines.find(line => line.msg === 'queue')
+    assert.equal(metrics.recently_failed,0)
+    assert.equal(metrics.paused,false)
+    assert.ok(metrics.oldest_seconds > 0)
+    const log = lines.find(line => line.msg === 'delivery')
     assert.equal(log.delivery_id,deliveries[0].key)
     assert.equal(log.provider_status,202)
     assert.equal(log.outcome,'sent')

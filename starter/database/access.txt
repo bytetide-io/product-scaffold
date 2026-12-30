@@ -27,6 +27,8 @@ policy app.delivery delivery_command: allow ALL to app_dispatcher_command using 
 policy app.delivery delivery_owner: allow ALL to app_owner using true
 policy app.delivery_attempt attempt_command: allow ALL to app_dispatcher_command using true
 policy app.delivery_attempt attempt_owner: allow ALL to app_owner using true
+policy app.feature feature_command: allow SELECT to app_dispatcher_command using true
+policy app.feature feature_owner: allow ALL to app_owner using true
 relation api.approvals: SELECT to app_anon
 relation api.approvals: owner app_owner, runs as caller
 relation api.my_approvals: SELECT to app_member
@@ -43,6 +45,8 @@ relation app.delivery: SELECT, UPDATE to app_dispatcher_command
 relation app.delivery: owner app_owner, RLS forced
 relation app.delivery_attempt: INSERT, SELECT, UPDATE to app_dispatcher_command
 relation app.delivery_attempt: owner app_owner, RLS forced
+relation app.feature: SELECT to app_dispatcher_command
+relation app.feature: owner app_owner, RLS forced
 relation fsm.state: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner
 relation fsm.state: owner app_migrator, no RLS
 relation fsm.state_machine: DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE to app_owner

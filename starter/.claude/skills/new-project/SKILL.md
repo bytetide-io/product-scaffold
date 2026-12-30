@@ -54,7 +54,7 @@ questions and methods for each stage.
 | 3. Assumptions | Assumptions | The belief that would sink the project has been tested, or its Result says the owner accepts the risk |
 | 4. Domain | Language and events, Rules, Access, Workflows | Every command says who may call it, when it is refused and what a retry does |
 | 5. Experience | Experience | The main journey works as words and arrows, including empty, error and refused states, and people have tried it or a test is planned |
-| 6. Operations | Operations, Key decisions | Expected volumes have numbers, every outside service has a failure plan, and hard-to-reverse choices were compared with an alternative |
+| 6. Operations | Operations, Key decisions | Expected volumes have numbers, the worst misuse has something that stops it, every outside service has a failure plan, and hard-to-reverse choices were compared with an alternative |
 | 7. Slices | Slices | Slice 1 is a thin working path from screen to database for the main user. Every rule and command belongs to a slice. The plan says whether slice 1 alone fixes the story in Problem |
 | 8. Challenge | Risks, Open questions | The pre-mortem and the review below are done |
 
@@ -64,7 +64,7 @@ every section either way. "Not applicable, because..." is a valid answer.
 
 ## Fit the plan to this scaffold
 
-- Product rules run in PostgreSQL. Write each one so a SQL test can call a
+- Product rules run in PostgreSQL. Heavy or long work runs in a worker, and SQL checks its result. Write each one so a SQL test can call a
   command and see it accepted or refused. "Handle invoices properly" is
   not a rule. "A sent invoice cannot change its lines" is.
 - Use a statechart when people or business rules decide the next step.
@@ -77,8 +77,9 @@ every section either way. "Not applicable, because..." is a valid answer.
 - The frontend stack, folder structure and checks are
   [already decided](../../../.scaffold/agent/frontend.md). Plan screens and
   states, not libraries.
-- The scaffold brings no production hosting, sign-in or email sender. Say which of
-  them slice 1 needs, who sets them up and what they cost.
+- The scaffold describes the database, API and worker for Google Cloud in `infra/`. It
+  brings no sign-in, email sender or web hosting. Say what slice 1 needs, who sets it
+  up and what it costs.
 - Every table has row-level security, so decide early what separates one
   customer's data from another's. It is painful to add later.
 - The sample approval workflow is a reference to copy from. Slice 1 must
@@ -116,9 +117,10 @@ Then:
 1. Replace the "Project decisions" text in `CLAUDE.md` with the product in two
    sentences, a link to `docs/plan.md`, any decision an agent needs on every task, and the line "Do not build product
    behavior while docs/plan.md is a draft."
-2. If the project has a tracker, create one issue for each slice and split it
+2. Copy each row of Key decisions into `docs/decisions/`, one file each. Later choices go there too.
+3. If the project has a tracker, create one issue for each slice and split it
    into one per pull request when work on it starts.
-3. Start slice 1 with the `database-change` skill, tests first.
+4. Start slice 1 with the `database-change` skill, tests first.
 
 ## After approval
 

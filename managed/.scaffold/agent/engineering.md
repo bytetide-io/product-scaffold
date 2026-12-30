@@ -9,10 +9,15 @@
   confirmed behavior in the relevant tests.
 - Prefer the simplest change that satisfies the requirement. Reuse existing
   patterns and avoid abstractions or dependencies for hypothetical needs.
-- Implement every product rule that can run in PostgreSQL there. This includes
-  authorization, validation, calculations, eligibility, lifecycle transitions,
-  deduplication and retry outcomes. Prove behavior by calling SQL directly
-  as the caller's role with no Go process or browser running.
+- Decide in PostgreSQL. Authorization, validation, everyday calculations,
+  eligibility, lifecycle transitions, deduplication and retry outcomes belong
+  there. Prove behavior by calling SQL directly as the caller's role with no
+  Go process or browser running.
+- Compute outside PostgreSQL when the work would hold a connection or
+  processor for seconds: heavy calculation, large files, model calls, and
+  processes that wait hours for a deadline. Queue the job in SQL, do the work
+  in a worker, and report the result to a command that checks it before
+  storing it. The rule about who may ask and what counts as valid stays in SQL.
 - Expose reads as security-invoker views and writes as explicit functions in
   the PostgREST `api` schema. Keep tables in private schemas and require
   enabled and forced RLS on every application table. Grant callers only the
@@ -52,8 +57,8 @@
 - Add each database change as a deploy, revert, and verify script. Keep merged
   migrations immutable. Make schema changes compatible with the running
   application before deploying new code.
-- Use Go only for work PostgreSQL cannot perform within this architecture,
-  such as external network calls, protocol handling and local tooling.
+- Use Go only for work PostgreSQL cannot or should not perform, such as
+  external network calls, protocol handling, the long work above and tooling.
   Identify that constraint in the PR. For example, SQL queues a delivery,
   Go contacts the provider and reports the response to a command, and SQL
   decides whether to retry. Never mirror rules in a handler or worker.
@@ -64,6 +69,18 @@
 - Derive diagnostics from existing workflow and delivery records. Keep operator
   views private. Log stable correlation IDs and timings, never payloads,
   credentials, request keys or lease tokens.
+- Describe each table, view and API command with COMMENT ON in the migration
+  that creates it. Say why it exists. `make db-test` refuses a missing one.
+- Keep settings and feature switches in the database. Add a row to
+  `app.feature`, check it inside the command and show it in a view if a screen
+  depends on it. A feature is finished when its switch is on and its owner has
+  checked it in production. Then remove the switch.
+- Report from views that already hold the calculation. Never repeat a rule in
+  a report. Send heavy reporting to a read replica.
+- Record a choice that is hard to reverse in `docs/decisions/`, with the
+  alternative and the reason. Read the records there before changing direction.
+- Fix a known defect before adding a feature, and add the check that would
+  have caught it.
 - Store times as timestamptz. Where money is needed, use integer minor units
   with an explicit currency. Load secrets from the environment or Secret
   Manager and keep them out of the repository and logs.
@@ -74,6 +91,7 @@
   with `gh pr merge NUMBER -R OWNER/REPO --squash --match-head-commit FULL_SHA`,
   naming the reviewed commit. Never work around the guard. Review
   Terraform plans for deletion, replacement, or IAM changes before any apply.
+  An apply with a new database image also runs its migrations.
 
 ## Improve the scaffold upstream
 

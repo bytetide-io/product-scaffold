@@ -3,6 +3,8 @@
     "deny": [
       "Bash(terraform apply *)",
       "Bash(terraform destroy *)",
+      "Bash(terraform * apply *)",
+      "Bash(terraform * destroy *)",
       "Read(./.env)",
       "Read(./.env.*)"
     ]

@@ -6,17 +6,47 @@ SQITCH := $(COMPOSE) run --rm -T sqitch
 GO := go
 NPM := npm --prefix web
 
-.PHONY: setup check plan-check up down db-deploy db-test db-roundtrip api-test web-dev go-dev tf-check
+.PHONY: setup check quick-check audit images plan-check up down db-deploy db-test db-roundtrip api-test web-dev go-dev tf-check
 
 setup:
 	$(NPM) ci
 	@test -n "$$CHROMIUM_PATH" || (cd web && npx --no-install playwright install --only-shell chromium)
+	@[ ! -e .git ] || git config core.hooksPath >/dev/null || git config core.hooksPath .githooks
 
-check: charts-check
+# Runs before each commit, so keep it to what needs no database or browser.
+quick-check: charts-check web-static
 	node --test tools/plan.test.cjs
-	cd .scaffold/cli && test -z "$$(gofmt -l .)" && $(GO) vet ./... && $(GO) test ./...
-	cd go && test -z "$$(gofmt -l cmd)" && $(GO) vet ./... && $(GO) test -race ./...
-	$(MAKE) web-check
+	cd .scaffold/cli && test -z "$$(gofmt -l .)" && $(GO) vet ./...
+	cd go && test -z "$$(gofmt -l cmd)" && $(GO) vet ./...
+
+check: quick-check web-check
+	cd .scaffold/cli && $(GO) test ./...
+	cd go && $(GO) test -race ./...
+
+# Known vulnerabilities in Go code we call and in packages we ship to browsers.
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
+audit:
+	cd go && $(GO) run $(GOVULNCHECK) ./...
+	cd .scaffold/cli && $(GO) run $(GOVULNCHECK) ./...
+	$(NPM) audit --omit=dev --audit-level=high
+
+# Build and push one release, and record its digests for Terraform. Commit the
+# file it writes, so the pull request shows what will be deployed.
+images:
+	@test -n "$(REGISTRY)" || { echo 'Set REGISTRY, such as europe-north1-docker.pkg.dev/my-project/app' >&2; exit 1; }
+	@set -eu; . ./.scaffold/images.env; \
+	push() { \
+		name=$$1; shift; \
+		docker build -q --platform linux/amd64 -t "$(REGISTRY)/$$name" "$$@" >/dev/null; \
+		docker push -q "$(REGISTRY)/$$name" >/dev/null; \
+		docker inspect --format '{{join .RepoDigests "\n"}}' "$(REGISTRY)/$$name" | grep -F "$(REGISTRY)/$$name@"; \
+	}; \
+	database=$$(push database --build-arg SQITCH_IMAGE="$$SQITCH_IMAGE" database); \
+	worker=$$(push worker --target worker go); \
+	gateway=$$(push gateway --target gateway go); \
+	printf '{\n  "images": {\n    "database": "%s",\n    "worker": "%s",\n    "gateway": "%s"\n  }\n}\n' \
+		"$$database" "$$worker" "$$gateway" > infra/images.auto.tfvars.json; \
+	cat infra/images.auto.tfvars.json
 
 # Is docs/plan.md complete and approved? See the new-project skill.
 plan-check:
@@ -55,6 +85,7 @@ tf-check:
 	terraform fmt -check -recursive .scaffold/infra
 	terraform -chdir=infra init -backend=false -lockfile=readonly
 	terraform -chdir=infra validate
+	terraform -chdir=infra test
 
 CI_DB_CHECK_TARGET := ci-approval-db-check
 CI_API_TEST_TARGET := ci-approval-api-test

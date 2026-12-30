@@ -111,6 +111,8 @@ The Pragmatic Programmer*
 
 - Give quality a number. "Fast" becomes "the invoice list opens within a second
   with 10,000 invoices".
+- Spend ten minutes as the attacker. What would you steal, change or make expensive?
+  Name the rule, limit or alert that stops you. If there is none, it is a missing rule.
 - For each outside service: what if it refuses the connection, accepts it and
   never answers, answers after two minutes, or succeeds and the reply is lost?
   Set the timeout, the retry limit, and what the user sees meanwhile.

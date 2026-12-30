@@ -4,6 +4,8 @@ services:
     environment:
       POSTGRES_PASSWORD: local-postgres-only
       POSTGRES_DB: starter
+      AUTHENTICATOR_PASSWORD: local-postgrest-only
+      MIGRATOR_PASSWORD: local-migrator-only
     healthcheck:
       test: [CMD-SHELL, pg_isready -U postgres -d starter]
       interval: 2s

@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path = public;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-CREATE EXTENSION ltree WITH SCHEMA public;
+-- init/00-roles.sql installs ltree, because a migration may not on Cloud SQL.
 \ir ../vendor/pg_statecharts/pg_statecharts.plain.sql
 REVOKE ALL ON SCHEMA fsm FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA fsm FROM PUBLIC;

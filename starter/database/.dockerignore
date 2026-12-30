@@ -1,0 +1,4 @@
+# Docker reads this. Images need the scripts only.
+test
+Dockerfile
+init/01-local.sql
