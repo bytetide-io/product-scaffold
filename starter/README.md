@@ -173,9 +173,31 @@ SELECT id, gen_random_uuid(), 'upgrade.2.0.0' FROM (
 `FOR UPDATE` skips items that someone moves in the meantime. Finished items can stay on the old version. Do a large table in batches, because each item
 stays locked until its transaction ends.
 
+## Change the database
+
+`database/schema` holds one file per table, view and function, as it is today. A table's
+file has its columns, indexes, access rules and grants. Read and edit these files. Sqitch
+migrations only record how existing databases get there.
+
+1. Edit the file, or add one at `database/schema/SCHEMA/NAME.sql`. Write it as if creating
+   the object now. Order does not matter. A command starts with `SET ROLE` and the role it
+   runs as. New schemas and their grants go in `schemas.sql`.
+2. Run `make migration NAME=add_due_date`. [sqiff](https://github.com/kronor-io/sqiff)
+   drafts the SQL, and the scaffold adds the owners and column grants that sqiff leaves
+   out. It then runs the change and its undo script on a scratch database.
+3. Read the new files in `database/deploy` and `database/revert`. Each `hazard:` line says
+   what could go wrong. Add what only you know, such as how to fill a new required column.
+4. Run `make up`, then `make schema-check`. `make ci` runs the same check, so the files
+   and the migrations cannot drift apart, even when you finish a migration by hand.
+
+A renamed column looks like a deleted one, so nothing is written until you add
+`RENAME=app.approval.title:headline`, or `DROP=yes` if the data should go. A step that
+cannot share a transaction, such as building an index while people keep writing, becomes
+a second change, `add_due_date_2`. Rows are not part of the schema. Write them in a migration.
+
 ## Add a workflow
 
-Copy the shape of `app.approval` and `app.approval_event` in `database/deploy/approval.sql`,
+Copy `approval.sql` and `approval_event.sql` in `database/schema/app`,
 change the fixed workflow name in both, keep `ON DELETE CASCADE`, and call `workflow.attach`. It refuses tables without
 the right foreign keys. Then:
 
@@ -190,7 +212,8 @@ the right foreign keys. Then:
   name with a letter to run after the item has moved.
 - To erase an item, first delete what else points to it, such as its assignment and deliveries.
   Then delete the item, which takes its history along. History cannot be edited or deleted alone.
-- Add the workflow to `observability.items` and `observability.item_events` in a new change.
+- Add the workflow to `observability.items` and `observability.item_events`.
+- Run `make migration NAME=add_workflow_name` as above.
 
 After `make up`, use `make inspect` for commands, grants, transitions, jobs and tests.
 Use `make schema > /tmp/current.sql` to inspect the effective app and API schemas.
