@@ -31,11 +31,17 @@ assert.ok(data.uses.some((u) => u.from === "api.my_approvals" && u.to === "app.a
 assert.deepEqual(data.relations.filter((r) => ["app", "api"].includes(r.schema) && !r.description).map((r) => r.id), []);
 assert.doesNotMatch(json, /Review the project brief|Private approval fixture|must survive/, "Row contents must stay in the database");
 
-// A chart that is not deployed yet, with a step back and an event that changes nothing.
+// A chart that is not deployed yet, with substates, a step back and an event that changes nothing.
 const draft = "charts/order-1.0.0.scxml";
 writeFileSync(draft, `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="order" initial="draft">
   <state id="draft"><transition event="edit" target="draft"/><transition event="submit" target="review"/></state>
-  <state id="review"><transition event="reject" target="draft"/><transition event="accept" target="paid"/></state>
+  <state id="review" initial="checking">
+    <transition event="reject" target="draft"/>
+    <transition event="done.state.review" target="paid"/>
+    <state id="checking"><transition event="pass" target="signing"/></state>
+    <state id="signing"><transition event="return" target="checking"/><transition event="sign" target="signed"/></state>
+    <final id="signed"/>
+  </state>
   <final id="paid"/>
 </scxml>`);
 const port = 4471;
@@ -43,9 +49,10 @@ const server = spawn("make", ["-s", "explore"], { env: { ...process.env, EXPLORE
 let browser;
 try {
   for await (const chunk of server.stdout) if (String(chunk).includes(`http://localhost:${port}`)) break;
-  const status = (host) => new Promise((resolve, reject) =>
-    get({ host: "127.0.0.1", port, path: "/data.json", headers: { host } }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject));
+  const status = (host, path = "/data.json") => new Promise((resolve, reject) =>
+    get({ host: "127.0.0.1", port, path, headers: { host } }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject));
   assert.equal(await status("attacker.example"), 403);
+  assert.equal(await status(`localhost:${port}`, "//"), 404);
 
   const require = createRequire(path.resolve("web/package.json"));
   const { chromium } = require("@playwright/test");
@@ -64,6 +71,13 @@ try {
     await diagram.getByRole("link", { name: /^app\.approval id/ }).click();
     await details.getByText("Something a reviewer must decide on").waitFor();
     await accessible();
+    // Drawing the page again keeps the keyboard where it was, and a schema can be hidden while its table is open.
+    const focused = () => page.evaluate(() => document.activeElement.getAttribute("href") ?? document.activeElement.value ?? document.activeElement.id);
+    assert.equal(await focused(), "#/relation/app.approval");
+    await page.getByRole("checkbox", { name: "app", exact: true }).press("Space");
+    await diagram.getByRole("link", { name: /^app\.approval id/ }).waitFor({ state: "detached" });
+    assert.equal(await focused(), "app");
+    await page.getByRole("checkbox", { name: "app", exact: true }).press("Space");
     await details.getByRole("link", { name: "approval 1.0.0" }).click();
     await diagram.getByRole("link", { name: /^pending start \d+ now/ }).waitFor();
     await diagram.getByRole("link", { name: /^pending/ }).click();
@@ -71,15 +85,28 @@ try {
     await accessible();
     await details.getByRole("link", { name: /^api\.review/ }).click();
     await details.getByRole("heading", { name: /^api\.review/ }).waitFor();
+    assert.equal(await focused(), "details");
     await details.getByRole("link", { name: "app_member", exact: true }).click();
     await details.getByRole("heading", { name: "app_member" }).waitFor();
     await accessible();
-    await page.getByLabel("Search").fill("receipt");
-    await page.getByRole("link", { name: "app.approval_receipt", exact: true }).click();
-    await details.getByText("so a retry returns the first result").waitFor();
+    await page.getByLabel("Search").fill("approval_event");
+    await page.getByRole("link", { name: "app.approval_event", exact: true }).click();
+    await details.getByText("Inserting one moves the approval").waitFor();
     await page.goto(`http://localhost:${port}/#/chart/order%401.0.0`);
     await diagram.getByRole("link", { name: "draft start ↻ edit" }).waitFor();
     await details.getByText("not deployed", { exact: true }).waitFor();
+    const box = (name) => diagram.getByRole("link", { name }).locator("rect").boundingBox();
+    const outer = await box(/^review/);
+    for (const name of [/^checking/, /^signing/, /^signed/]) {
+      const inner = await box(name);
+      assert.ok(inner.x > outer.x && inner.y > outer.y && inner.x + inner.width < outer.x + outer.width
+        && inner.y + inner.height < outer.y + outer.height, `${name} is drawn inside review`);
+    }
+    await diagram.getByRole("link", { name: /^signing/ }).click();
+    await details.getByText("reject, then draft (from review)").waitFor();
+    await details.getByRole("link", { name: "review", exact: true }).first().click();
+    await details.getByText("when finished, then paid").waitFor();
+    await accessible();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "The page is wider than the screen");
     assert.deepEqual(problems, []);
     await context.close();

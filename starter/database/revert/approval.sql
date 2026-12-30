@@ -1,9 +1,14 @@
 BEGIN;
-DROP VIEW api.approvals;
-DROP FUNCTION api.approval_event(uuid, text, uuid);
-DROP FUNCTION app.approval_state(uuid);
-DROP TABLE app.approval_receipt;
-DROP TABLE app.approval;
-DELETE FROM fsm.state_machine WHERE statechart_id IN (SELECT id FROM fsm.statechart WHERE name = 'approval');
-DELETE FROM fsm.statechart WHERE name = 'approval';
+SET LOCAL ROLE app_owner;
+-- Never discard decisions during a routine rollback.
+LOCK TABLE app.assignment, app.approval_event IN ACCESS EXCLUSIVE MODE;
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM app.assignment) OR EXISTS (SELECT FROM app.approval_event) THEN
+    RAISE EXCEPTION 'preserve assignments and approval history with a forward change';
+  END IF;
+END $$;
+DROP VIEW api.approvals, api.my_approvals;
+DROP FUNCTION api.review(uuid, text, uuid);
+DROP TABLE app.approval_event, app.assignment, app.approval;
+DROP FUNCTION app.is_assignee(uuid, text);
 COMMIT;

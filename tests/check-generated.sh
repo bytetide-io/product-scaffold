@@ -34,7 +34,7 @@ CREATE TABLE billing.invoice (amount integer);
 CREATE FUNCTION billing.unsafe_read() RETURNS int LANGUAGE sql AS 'SELECT 1';
 CREATE SCHEMA inventory;
 GRANT USAGE ON SCHEMA inventory TO app_anon;
-GRANT UPDATE (amount) ON billing.invoice TO app_reviewer;
+GRANT UPDATE (amount) ON billing.invoice TO app_member;
 CREATE FUNCTION api.unrestricted() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS 'SELECT title FROM app.approval';
 ALTER FUNCTION api.unrestricted() OWNER TO app_owner;
@@ -183,7 +183,7 @@ if [ "$status" != 2 ] || ! echo "$report" | grep -q 'merge blocked'; then
   exit 1
 fi
 
-# Exercise the generator's non-legacy path against the actual vendored engine.
+# Deploy generated charts, one flat and one with two levels of substates, and follow them.
 # Keep temporary chart files outside the project's tracked chart directory.
 (
   root=$PWD
@@ -192,46 +192,75 @@ fi
   cd "$sandbox"
   mkdir -p charts database/deploy database/revert database/verify
   cp "$root/charts/approval-1.0.0.scxml" charts/approval-2.0.0.scxml
-  echo 'chart_approval_2_0_0 [delivery]' > database/sqitch.plan
+  cat > charts/signoff-1.0.0.scxml <<'XML'
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="signoff" initial="review">
+  <state id="review" initial="reading">
+    <transition event="done.state.review" target="closed"/>
+    <state id="reading"><transition event="read" target="signing"/></state>
+    <state id="signing" initial="first">
+      <transition event="done.state.signing" target="signed"/>
+      <state id="first"><transition event="sign" target="last"/></state>
+      <final id="last"/>
+    </state>
+    <final id="signed"/>
+  </state>
+  <final id="closed"/>
+</scxml>
+XML
+  printf 'chart_approval_2_0_0 [delivery]\nchart_signoff_1_0_0 [delivery]\n' > database/sqitch.plan
   node "$root/tools/charts.cjs" generate
   node "$root/tools/charts.cjs" check
   cd "$root"
   migrate < "$sandbox/database/deploy/chart_approval_2_0_0.sql"
   migrate < "$sandbox/database/verify/chart_approval_2_0_0.sql"
-  sql <<'SQL'
+  migrate < "$sandbox/database/deploy/chart_signoff_1_0_0.sql"
+  migrate < "$sandbox/database/verify/chart_signoff_1_0_0.sql"
+  # A second workflow needs only its two tables and one call.
+  migrate <<'SQL'
 BEGIN;
 SET LOCAL ROLE app_owner;
-INSERT INTO app.approval(title,machine_id)
-SELECT 'Generated approval',id FROM fsm.start_machine_with_latest_statechart('approval');
-INSERT INTO app.assignment
-SELECT id,'00000000-0000-0000-0000-000000000001','alex' FROM app.approval WHERE title = 'Generated approval';
-SET LOCAL request.jwt.claims = '{"sub":"alex","tenant":"00000000-0000-0000-0000-000000000001"}';
-SELECT 1 / (app.transition_approval(id,'approve',gen_random_uuid()) = 'approved')::int
-FROM app.approval WHERE title = 'Generated approval';
-SELECT 1 / (count(*) = 1)::int FROM app.delivery;
+CREATE TABLE app.signoff (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  workflow text GENERATED ALWAYS AS ('signoff'::text) STORED,
+  version text NOT NULL, state text NOT NULL,
+  FOREIGN KEY (workflow, version, state) REFERENCES workflow.state
+);
+CREATE TABLE app.signoff_event (
+  item_id uuid NOT NULL REFERENCES app.signoff, request_key uuid NOT NULL, event text NOT NULL,
+  seq integer NOT NULL, at timestamptz NOT NULL,
+  workflow text GENERATED ALWAYS AS ('signoff'::text) STORED,
+  version text NOT NULL, from_state text NOT NULL, to_version text NOT NULL, to_state text NOT NULL,
+  PRIMARY KEY (item_id, request_key), UNIQUE (item_id, seq),
+  FOREIGN KEY (workflow, version, from_state, event, to_version, to_state)
+    REFERENCES workflow.transition (workflow, version, from_state, event, to_version, to_state)
+);
+SELECT workflow.attach('signoff', 'app.signoff', 'app.signoff_event');
+INSERT INTO app.signoff DEFAULT VALUES;
+SELECT 1 / (state = 'reading')::int FROM app.signoff;
+INSERT INTO app.signoff_event(item_id, request_key, event) SELECT id, gen_random_uuid(), 'read' FROM app.signoff;
+SELECT 1 / (state = 'first')::int FROM app.signoff;
+INSERT INTO app.signoff_event(item_id, request_key, event) SELECT id, gen_random_uuid(), 'sign' FROM app.signoff;
+SELECT 1 / (state = 'closed')::int FROM app.signoff;
 ROLLBACK;
 SQL
-  revert="$sandbox/database/revert/chart_approval_2_0_0.sql"
+  migrate < "$sandbox/database/revert/chart_signoff_1_0_0.sql"
+
+  # New approvals follow the new version. Its rollback refuses to strand them.
   sql <<'SQL'
-SELECT id FROM fsm.start_machine_with_latest_statechart('approval');
+INSERT INTO app.approval(title) VALUES ('Generated approval');
+SELECT 1 / (version = '2.0.0')::int FROM app.approval WHERE title = 'Generated approval';
 SQL
-  if report=$(migrate < "$revert" 2>&1) || ! echo "$report" | grep -q 'cannot revert chart with live machines'; then
-    echo "Expected rollback to refuse a live machine. $report" >&2
+  revert="$sandbox/database/revert/chart_approval_2_0_0.sql"
+  if report=$(migrate < "$revert" 2>&1) || ! echo "$report" | grep -q 'violates foreign key constraint'; then
+    echo "Expected rollback to refuse a version in use. $report" >&2
     exit 1
   fi
-  sql <<'SQL'
-WITH removed AS (
-  DELETE FROM fsm.state_machine
-  WHERE statechart_id = (SELECT id FROM fsm.statechart WHERE name = 'approval' AND version = fsm.to_semver('2.0.0'))
-  RETURNING id
-)
-SELECT 1 / (count(*) = 1)::int FROM removed;
-SQL
+  sql -c "DELETE FROM app.approval WHERE title = 'Generated approval'"
   migrate < "$revert"
 )
 
 # Check the actual CLI with a failed job in this disposable project.
-machine=$(sql -c 'SELECT machine_id FROM app.approval WHERE public_sample')
+item=$(sql -c 'SELECT id FROM app.approval WHERE public_sample')
 sql <<'SQL'
 INSERT INTO app.assignment
 SELECT id,'00000000-0000-0000-0000-000000000001','alex' FROM app.approval WHERE public_sample;
@@ -245,7 +274,7 @@ SQL
   bin=$(mktemp -d)
   trap 'rm -rf "$bin"' EXIT
   go -C .scaffold/cli build -o "$bin/test-scaffold" .
-  TEST_CLI="$bin/test-scaffold" TEST_MACHINE="$machine" node <<'JS'
+  TEST_CLI="$bin/test-scaffold" TEST_ITEM="$item" node <<'JS'
 const {execFileSync} = require('node:child_process')
 const assert = require('node:assert/strict')
 function read(...args) {
@@ -255,18 +284,18 @@ function read(...args) {
 }
 const health = read('health')
 assert.equal(health.delivery.failed,1)
-assert.equal(health.active_machines,1)
+assert.equal(health.active_items,1)
 const failed = read('failures').failures
 assert.equal(failed.length,1)
 const job = failed[0]
-assert.equal(job.machine,process.env.TEST_MACHINE)
-const trace = read('trace','--machine',job.machine,'--shard',job.shard)
+assert.equal(job.item,process.env.TEST_ITEM)
+const trace = read('trace','--item',job.item)
 assert.equal(trace.deliveries[0].delivery_id,job.delivery_id)
 assert.equal(trace.deliveries[0].history[0].http_status,400)
-assert.ok(trace.events.some(event=>event.name==='approve'))
-assert.ok(trace.states.some(state=>state.state_id==='approved'))
-assert.equal(read('trace','--machine',job.machine,'--shard','999').found,false)
-assert.ok(read('inspect','approval').states.some(state=>state.state_id==='pending'))
+assert.ok(trace.events.some(event=>event.event==='approve'))
+assert.ok(trace.states.some(state=>state.state==='approved'))
+assert.equal(read('trace','--item','00000000-0000-0000-0000-000000000000').found,false)
+assert.ok(read('inspect','approval').states.some(state=>state.state==='pending'))
 console.log('Read-only workflow diagnostics passed')
 JS
 )

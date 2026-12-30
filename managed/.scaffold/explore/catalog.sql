@@ -3,6 +3,50 @@
 BEGIN READ ONLY;
 SET LOCAL search_path = pg_catalog;
 SET LOCAL statement_timeout = '15s';
+-- Products keep their charts in the workflow schema. Older ones use pg_statecharts.
+SELECT to_regclass('workflow.chart') IS NOT NULL AS has_workflow, to_regclass('fsm.statechart') IS NOT NULL AS has_fsm,
+  '[]' AS workflow_charts, '[]' AS fsm_charts \gset
+\if :has_workflow
+WITH item_tables AS (
+  SELECT DISTINCT conrelid AS oid FROM pg_constraint
+  WHERE contype = 'f' AND confrelid = 'workflow.state'::regclass AND conrelid::regclass::text !~ '^workflow\.'
+), counts AS (
+  SELECT x.* FROM item_tables t CROSS JOIN LATERAL xmltable('/table/row' PASSING query_to_xml(
+    format('SELECT workflow, version, state, count(*) AS items FROM %s GROUP BY 1, 2, 3', t.oid::regclass), false, false, '')
+    COLUMNS workflow text, version text, state text, items bigint) x
+)
+SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'name', c.workflow, 'version', c.version, 'deployed', true,
+    'states', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', s.state, 'path', s.path, 'parent', NULL,
+        'initial', s.is_start, 'final', s.is_final, 'items', coalesce((SELECT sum(n.items) FROM counts n
+          WHERE (n.workflow, n.version, n.state) = (s.workflow, s.version, s.state)), 0)
+      ) ORDER BY s.is_start DESC, s.is_final, s.state), '[]')
+      FROM workflow.state s WHERE (s.workflow, s.version) = (c.workflow, c.version)),
+    'transitions', (SELECT coalesce(jsonb_agg(jsonb_build_object('from', t.from_state, 'event', t.event, 'to', t.to_state)
+      ORDER BY t.from_state, t.event), '[]')
+      FROM workflow.transition t WHERE (t.workflow, t.version) = (c.workflow, c.version) AND t.to_version = t.version),
+    'upgrades', (SELECT coalesce(jsonb_agg(jsonb_build_object('from', t.from_state, 'version', t.to_version, 'to', t.to_state)
+      ORDER BY t.from_state, t.event), '[]')
+      FROM workflow.transition t WHERE (t.workflow, t.version) = (c.workflow, c.version) AND t.to_version <> t.version)
+  ) ORDER BY c.workflow, string_to_array(c.version, '.')::int[]), '[]') AS workflow_charts
+FROM workflow.chart c \gset
+\endif
+\if :has_fsm
+WITH charts AS (
+  SELECT c.id, c.name, array_to_string(c.version::integer[], '.') AS version FROM fsm.statechart c
+), current_states AS (
+  SELECT statechart_id, state_id, count(*) AS items FROM fsm.state_machine_state
+  WHERE exited_at IS NULL GROUP BY statechart_id, state_id
+)
+SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'name', c.name, 'version', c.version, 'deployed', true,
+      'states', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'parent', s.parent_id, 'initial', s.is_initial, 'final', s.is_final,
+          'items', coalesce((SELECT items FROM current_states n WHERE n.statechart_id = c.id AND n.state_id = s.id), 0)
+        ) ORDER BY s.is_initial DESC, s.is_final, s.id), '[]') FROM fsm.state s WHERE s.statechart_id = c.id),
+      'transitions', (SELECT coalesce(jsonb_agg(jsonb_build_object('from', t.source_state, 'event', t.event, 'to', t.target_state)
+        ORDER BY t.source_state, t.event), '[]') FROM fsm.transition t WHERE t.statechart_id = c.id)
+    ) ORDER BY c.name, string_to_array(c.version, '.')::integer[]), '[]') AS fsm_charts FROM charts c \gset
+\endif
 WITH namespaces AS (
   SELECT oid, nspname FROM pg_namespace
   WHERE nspname !~ '^pg_' AND nspname NOT IN ('information_schema','sqitch')
@@ -81,14 +125,8 @@ WITH namespaces AS (
     ) AS item
   FROM pg_constraint k JOIN relations source ON source.oid = k.conrelid JOIN relations target ON target.oid = k.confrelid
   WHERE k.contype = 'f'
-), charts AS (
-  SELECT c.id, c.name, array_to_string(c.version::integer[], '.') AS version FROM fsm.statechart c
-), current_states AS (
-  SELECT statechart_id, state_id, count(*) AS items FROM fsm.state_machine_state
-  WHERE exited_at IS NULL GROUP BY statechart_id, state_id
 )
 SELECT jsonb_build_object(
-  'format', 1,
   'database', current_database(),
   'relations', (SELECT coalesce(jsonb_agg(jsonb_build_object(
       'id', c.label, 'schema', c.nspname, 'name', c.relname,
@@ -127,13 +165,6 @@ SELECT jsonb_build_object(
       'can_become', coalesce((SELECT jsonb_agg(b.rolname ORDER BY b.rolname) FROM pg_auth_members m
         JOIN pg_roles b ON b.oid = m.roleid WHERE m.member = r.oid), '[]')
     ) ORDER BY r.rolname), '[]') FROM pg_roles r WHERE r.rolname !~ '^pg_' AND NOT r.rolsuper),
-  'charts', (SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'name', c.name, 'version', c.version, 'deployed', true,
-      'states', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'parent', s.parent_id, 'initial', s.is_initial, 'final', s.is_final,
-          'items', coalesce((SELECT items FROM current_states n WHERE n.statechart_id = c.id AND n.state_id = s.id), 0)
-        ) ORDER BY s.is_initial DESC, s.is_final, s.id), '[]') FROM fsm.state s WHERE s.statechart_id = c.id),
-      'transitions', (SELECT coalesce(jsonb_agg(jsonb_build_object('from', t.source_state, 'event', t.event, 'to', t.target_state)
-        ORDER BY t.source_state, t.event), '[]') FROM fsm.transition t WHERE t.statechart_id = c.id)
-    ) ORDER BY c.name, string_to_array(c.version, '.')::integer[]), '[]') FROM charts c)
+  'charts', :'workflow_charts'::jsonb || :'fsm_charts'::jsonb
 );
 ROLLBACK;

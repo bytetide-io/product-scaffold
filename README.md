@@ -57,21 +57,25 @@ whether to retry. The Go worker needs no approval rules or table write grants.
 ## Why statecharts belong in the database
 
 Consider the [approval example](starter/database/deploy/approval.sql).
-A reviewer sends an `approve` event with a request key. The database checks
-the event against a statechart defined with pg_statecharts. An approval
-can move from `pending` to `approved`, and `approved` is final.
+A reviewer sends an `approve` event with a request key. The database looks the event up
+in the statechart, which `make charts-generate` turns from a standard SCXML file into plain
+rows. An approval can move from `pending` to `approved`, and `approved` is final.
+
+Recording the event is the only way to move the approval. The command role can insert an
+event and nothing else. [Shared triggers](starter/database/deploy/workflow.sql) lock the
+approval, check that the caller may see it, look up the transition and move it. Even the
+table owner cannot change the state without an event, so the history is always complete.
+[Tests](starter/database/test/workflow.sql) try to get around each of these.
 
 Suppose the database commits the approval but the client loses the response.
-The reviewer can retry with the same key and get the result without applying
-the event twice. A fresh attempt to approve the same item is refused.
-The [database tests](starter/database/test/approval.sql) exercise both cases.
-The [command](starter/database/deploy/authorization.sql) saves the resulting
-state in a receipt. A [multi-step test](starter/database/test/approval_result.sql)
-proves that a retry still returns the original result after another transition.
-The [chart constraints](starter/database/deploy/approval_chart.sql) require the
-machine and its states to belong to the same version of the approval chart.
-A [concurrency test](starter/database/test/ci/approval_concurrency.sql) holds
+The reviewer can retry with the same key and get the first result without applying
+the event twice, even after later events. A fresh attempt to approve the same item is
+refused. A [concurrency test](starter/database/test/ci/approval_concurrency.sql) holds
 one transaction open while a retry and a second approval wait for its lock.
+
+A running item stays on its version of the chart until a migration moves it, which is
+one more recorded event. Charts can group steps into substates. Parallel states, timers
+and actions on entry are not supported.
 
 For a new workflow, start by deciding who can send each event, which states
 accept it, and what a retry should do. Those decisions become the
@@ -102,8 +106,7 @@ agent misses an instruction.
   whether API roles can access private schemas or write directly to tables or views,
   and whether each API role limits how long a query may run and wait for a lock.
   New product schemas are discovered automatically. The RLS and function checks
-  exclude PostgreSQL internals, extension members, Sqitch and the statechart
-  engine. Keep product objects in their own schemas.
+  exclude PostgreSQL internals, extension members, Sqitch and pg_statecharts. Keep product objects in their own schemas.
 - [database/access.txt](starter/database/access.txt) records the database
   owner and every role, grant, policy and callable function. CI fails when the database differs, so a new
   way to reach data always appears as a line in the PR. Row-level security
@@ -212,7 +215,7 @@ When upgrading, check grants for roles with `USAGE` on `api`, including
 inherited and column grants. Route writes through commands before revoking
 direct access. Projects still using the original approval example can append
 the `approval_result` and `approval_chart` Sqitch changes in order and copy
-their tests. Check that every approval has a distinct machine on shard 1
+their tests, both from v0.3.0. Check that every approval has a distinct machine on shard 1
 using an `approval` chart and that all state rows match their machines'
 chart IDs. The chart migration validates existing data and adds unique
 indexes on engine tables. Schedule it with those locks in mind.
@@ -294,7 +297,7 @@ and `make tf-check` from its root. The script runs CI, checks that development
 data survives both rollback targets and exercises the checks on new schemas.
 Use a new tag for each release and leave published tags in place.
 
-Apache-2.0. The vendored pg_statecharts SQL carries its upstream MIT license.
+Apache-2.0.
 
 ## Approval reference and adoption
 
@@ -309,10 +312,27 @@ update, then port the starter Makefile, charts, tools, web dependencies and gene
 contract, worker, Compose changes and tests together if retaining the example.
 Before deploying delivery, provision app_member and app_dispatcher as NOLOGIN roles
 and grant them to api_authenticator. Docker init scripts only run on new volumes.
-Append the delivery change and its scripts after approval_chart. The new trigger
-queues future approvals only. Keep internal app_reviewer out of JWT roles.
+Append the delivery change and its scripts. The new trigger queues future approvals only.
 Review provider deduplication, tenant assignments, operating thresholds and the
 [deployment checklist](starter/infra/README.md) before enabling the worker.
+
+### Projects created with pg_statecharts
+
+New projects keep their statecharts in plain tables. Projects up to v0.3.0 run on a vendored
+copy of pg_statecharts. **Those keep working, and an update never changes their engine.** The
+shared checks, `make explore` and `scaffold trace` support both.
+
+- Keep your own `tools/charts.cjs`, `charts/*.sql` and diagnostics SQL. The new ones only
+  write for the `workflow` schema.
+- The starter files these upgrade notes tell you to copy for the old engine, such as
+  `approval_state`, `authorization` and the approval tests, are in v0.3.0. To add the
+  `safety` change, write the comments and the policy yourself as described below.
+- A new workflow in an old project can use the new tables next to the engine. Append the
+  `core` parts you lack and the `workflow` change, and use the new generator for its chart.
+- Moving existing items needs a data migration that is written and tested for that product:
+  create the event table, copy each item's version, innermost state and history, compare the
+  counts per state, then switch the commands. Nothing here does that for you. Do it only if
+  you gain from it.
 
 ### Upgrade to restricted command roles
 
@@ -367,7 +387,7 @@ products will fail `make ci` until they close them, so do it in the upgrade PR.
 1. A private function or view that runs as a table owner, and that a command can use,
    skips row-level security. Check that each one the guardrail lists refuses the wrong
    caller, then add `Owner rights reviewed: ` and the reason to its `COMMENT` in a new
-   change. If you retain the approval example, append the `safety` change with its scripts.
+   change.
 2. Each role that PostgREST switches to needs `statement_timeout` and `lock_timeout`, and
    the role that owns the database and runs migrations needs `lock_timeout`. Copy the
    `ALTER ROLE` lines from the starter's init script and run them on existing local
@@ -419,7 +439,7 @@ new area. Leave the "not been planned yet" text out of their `CLAUDE.md`.
 ### Workflow diagnostics upgrade
 
 [Read-only JSON commands](starter/README.md#diagnose-a-workflow) use the
-existing engine state, events and outbox. No telemetry service is required.
+existing states, events and outbox. No telemetry service is required.
 Rebuild the CLI after updating. Products using the reference workflow should
 copy the diagnostics SQL under starter/tools, append the observability Sqitch
 change after authorization, and take its deploy, revert, verify and pgTAP scripts.

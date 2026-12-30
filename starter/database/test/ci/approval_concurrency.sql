@@ -1,7 +1,7 @@
 -- CI only. The winning session commits a change to the private fixture.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS dblink;
-SELECT plan(5);
+SELECT plan(4);
 
 SELECT set_config('sample.id', (SELECT id::text FROM app.approval WHERE NOT public_sample), true) IS NOT NULL;
 SELECT set_config('sample.key', gen_random_uuid()::text, true) IS NOT NULL;
@@ -52,12 +52,8 @@ FROM dblink_get_result('retry') AS remote(result text);
 SELECT throws_ok(
   $$SELECT * FROM dblink_get_result('competing') AS remote(result text)$$,
   'PT409', 'transition refused', 'a concurrent fresh key cannot approve twice');
-SELECT is((SELECT count(*) FROM app.approval_receipt WHERE approval_id = current_setting('sample.id')::uuid),
-          1::bigint, 'only the winning command writes a receipt');
-SELECT is((SELECT count(*) FROM fsm.state_machine_event e JOIN app.approval a
-           ON (a.machine_shard, a.machine_id) = (e.shard_id, e.state_machine_id)
-           WHERE a.id = current_setting('sample.id')::uuid AND e.name = 'approve'),
-          1::bigint, 'only one approve event reaches the engine');
+SELECT results_eq($$SELECT seq, event FROM app.approval_event WHERE item_id = current_setting('sample.id')::uuid$$,
+  $$VALUES (1, 'approve')$$, 'only the winning event is recorded');
 SELECT dblink_disconnect(client) = 'OK' FROM sessions;
 SELECT * FROM finish();
 ROLLBACK;

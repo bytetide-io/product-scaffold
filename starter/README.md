@@ -55,25 +55,20 @@ updater on a branch and review its changes with the normal CI workflow.
 
 ## Explore the software
 
-Run `make explore` and open the link it prints. It starts the development database,
-deploys pending changes and shows two linked views, read from the database each time you
-load or reload the page:
+Run `make explore` and open the link it prints. It deploys pending changes to the
+development database and shows two linked views, read again on each reload:
 
-- **Database** draws tables, views and foreign keys. Choose one to see its columns, who
-  can reach it, which rows they get and which commands use it.
-- **Statecharts** draws every deployed version with the number of items in each state now,
-  plus charts that so far exist only as files. Choose one to see the commands that send
-  its events and the roles that may call them.
+- **Database:** tables, views and foreign keys, with who can reach each one, which rows
+  they get and which commands use it.
+- **Statecharts:** every version, deployed or only a file, with the number of items in each
+  state, the commands that send its events and the roles that may call them.
 
-Links marked *inferred* come from reading the text of a function, because PostgreSQL does
-not record them. Dynamic SQL and names without a schema are missed. Describe new
-tables, views and commands with `COMMENT ON` in their migration, and the page shows it.
+Links marked *inferred* are read from a function's text, which misses dynamic SQL and names
+without a schema. Descriptions come from `COMMENT ON` in your migrations.
 
-`make explore-json` prints the same information for scripts and agents, without
-starting or migrating the database. Both connect as the local superuser in a read-only transaction
-and output definitions and counts, never row contents. The page only answers on this
-computer. Set `EXPLORE_PORT` if 4400 is taken.
-Infrastructure is not shown, because Terraform describes only the gateway so far.
+`make explore-json` prints the same for scripts and agents, without starting or migrating
+the database. Both read definitions and counts, never row contents, and the page only
+answers on this computer. Set `EXPLORE_PORT` if 4400 is taken.
 
 ## Change the frontend
 
@@ -91,19 +86,72 @@ exception for one file, or a package outside the approved stack, in
 ## Review an approval change
 
 Start with the [diagram](charts/approval-1.0.0.md) and [SCXML](charts/approval-1.0.0.scxml).
-The original migration is historical. CI checks its deployed states and transitions
-against SCXML. Use a visual SCXML editor for layout or open the generated Markdown
-on GitHub. Only flat states, finals and single-event transitions with simple identifiers
-are supported. Guards, parallel states, executable content and editor metadata fail
-validation. Keep layout metadata out of the source file.
+CI checks the deployed states and transitions against SCXML. Use a visual SCXML editor
+for layout or open the generated Markdown on GitHub. States, substates, finals and
+single-event transitions with simple identifiers are supported. Guards, parallel states,
+timers, executable content and editor metadata fail validation. Keep layout metadata out of the source file.
+
+Use substates when several steps share an event. Here `withdraw` works from both steps,
+and the review ends in `approved` once a substate reaches `signed`:
+
+```xml
+<state id="review" initial="checking">
+  <transition event="withdraw" target="withdrawn"/>
+  <transition event="done.state.review" target="approved"/>
+  <state id="checking"><transition event="pass" target="signing"/></state>
+  <state id="signing"><transition event="sign" target="signed"/></state>
+  <final id="signed"/>
+</state>
+```
+
+The rules, which `make charts-validate` checks and explains:
+
+- A state with substates names the first one in `initial`.
+- Transitions connect states with the same parent. An event that leaves the whole group goes on the group.
+- An event name cannot repeat inside a state that already accepts it, and cannot be `done` or `error`.
+- Every state can be reached from the start.
+
+An item is always in one innermost state. The generator resolves the groups, so the
+database holds one row for each event an innermost state accepts, and `done.state.NAME`
+never reaches it.
 
 1. Add a new version under charts/NAME-X.Y.Z.scxml. Keep earlier versions intact.
 2. Run `make charts-validate charts-preview` and open the printed HTML file to step through events offline.
 3. Run `make charts-generate` to write diagrams, SQL assertions and new Sqitch scripts.
    Append the printed change name to database/sqitch.plan with dependencies and author.
-   Keep existing machines pinned to their original chart. Test new events and permissions.
+   New items use the highest version. Existing items stay on theirs. Test new events and permissions.
 4. Run `make charts-check` and `make ci`. CI verifies both generated artifacts and
-   deployed state. Chart rollback refuses to delete a version with live machines.
+   deployed state. Rolling back a version fails while an item, its history or an upgrade uses it.
+
+To move running items to the new version, say in a new Sqitch change where each old state
+continues. An upgrade is an event like any other, so the history shows it. Users cannot send it:
+
+```sql
+SET LOCAL ROLE app_owner;
+INSERT INTO workflow.transition(workflow, version, from_state, event, to_version, to_state) VALUES
+  ('approval', '1.0.0', 'pending', 'upgrade.2.0.0', '2.0.0', 'checking');
+INSERT INTO app.approval_event(item_id, request_key, event)
+SELECT id, gen_random_uuid(), 'upgrade.2.0.0' FROM app.approval WHERE (version, state) = ('1.0.0', 'pending');
+```
+
+Finished items can stay on the old version. Do a large table in batches, because each item
+stays locked until its transaction ends.
+
+## Add a workflow
+
+Copy the shape of `app.approval` and `app.approval_event` in `database/deploy/approval.sql`,
+change the fixed workflow name in both, and call `workflow.attach`. It refuses tables without
+the right foreign keys. Then:
+
+- Write the policies. The item policy for the command role decides who may send events. Give
+  the caller's own role a wider one if some people may only look. If an event needs a stricter
+  check, such as a second approver, put it in the command. Give the event table a policy
+  that follows the item, as `event_assigned` does.
+- Give a new command role `USAGE` on `workflow`, a policy and `SELECT` on `workflow.transition`,
+  and only the grants that app_member_command has.
+- A command is one insert and one select, as in `api.review`. Side effects such as a delivery
+  start from a trigger on the event table.
+- Add the workflow to `observability.items` and `observability.item_events` in a new change.
 
 After `make up`, use `make inspect` for commands, grants, transitions, jobs and tests.
 Use `make schema > /tmp/current.sql` to inspect the effective app and API schemas.
@@ -115,8 +163,8 @@ browser roles in `tools/contracts.sql`.
 ## Change who can access data
 
 API commands run as `app_member_command` or `app_dispatcher_command`. These roles own
-no tables, so row-level security applies inside the commands too. Every approval
-event goes through `app.transition_approval`, which checks the assignment. Run
+no tables, so row-level security applies inside the commands too. The policies on
+`app.assignment` and `app.approval` decide who may see an approval and send it events. Run
 `make access` after changing roles, grants, policies or functions, then review
 the difference in `database/access.txt`. CI fails if you skip it.
 
@@ -143,8 +191,8 @@ PostgREST accepts signed JWTs when PGRST_JWT_SECRET is set before starting the A
 Use a dedicated issuer for this API. Only trusted issuers may choose role, sub and tenant.
 An app_member calls POST /rpc/review with p_id, p_event and p_request_key.
 An administrator must first assign that approval in app.assignment to the matching
-tenant UUID and subject. Public samples remain public. app_reviewer has
-no remaining access. Never grant it or a command role to the authenticator.
+tenant UUID and subject. Public samples remain public.
+Never grant a command role to the authenticator.
 
 Set API_URL, DISPATCHER_JWT (role app_dispatcher) and PROVIDER_URL, then run
 `make worker`. PROVIDER_TOKEN is optional. Use HTTPS outside loopback. The provider
@@ -168,22 +216,21 @@ From a generated project root with the updated CLI and `make up` running, use:
 scaffold health --json
 scaffold failures --json
 scaffold inspect approval --json
-scaffold trace --machine 123 --shard 1 --json
+scaffold trace --item 00000000-0000-0000-0000-000000000000 --json
 ```
 
-Start with health, then use a failures row's exact machine and shard in trace.
-IDs are decimal strings to preserve bigint precision. The commands write one
-JSON document to stdout. Query errors exit nonzero. A missing machine returns
+Start with health, then use the item from a failures row in trace. The commands write one
+JSON document to stdout. Query errors exit nonzero. A missing item returns
 `found: false`. Bare `scaffold inspect` retains the developer schema report.
 
-- Health counts distinct machines with an open non-final state. Delivery
+- Health counts items that have not reached a final state. Delivery
   counters describe the current database, including lifetime failed and sent
   totals. Ready excludes pending retries whose backoff has not elapsed.
 - Inspect groups observed visits by version and state. Duration means exclude
   open visits. A final state can remain open without representing pending work.
 - Failures returns up to 100 failed jobs ordered by creation time. Trace returns
   the newest 100 entries per history with a truncation flag. State and event
-  timestamps can tie. The histories show committed operations only.
+  timestamps can tie, so order events by seq. The histories show committed operations only.
 - Follow delivery_id into worker JSON logs and X-Correlation-ID on provider and
   acknowledgment requests. This ID survives retries. Provider latency and
   acknowledgment latency are separate. A missing acknowledgment leaves the

@@ -33,19 +33,25 @@ export function link(catalog, files = []) {
   // A table belongs to a chart when a foreign key pins its fixed chart name.
   const chartOf = new Map();
   for (const key of catalog.foreign_keys) {
-    const column = key.to === "fsm.statechart" && key.columns[key.references.indexOf("name")];
-    if (!column) continue;
+    const column = { "fsm.statechart": "name", "workflow.state": "workflow" }[key.to];
+    const fixedName = column && key.columns[key.references.indexOf(column)];
+    if (!fixedName) continue;
     const table = catalog.relations.find((r) => r.id === key.from);
-    const fixed = table.columns.find((c) => c.name === column);
+    const fixed = table.columns.find((c) => c.name === fixedName);
     const name = fixed.generated && /^'([^']+)'::text$/.exec(fixed.default ?? "")?.[1];
     if (name) chartOf.set(table.id, name);
   }
+  // Recording an event in a table that follows workflow.transition moves the item it points to.
+  const eventTables = new Set(catalog.foreign_keys.filter((k) => k.to === "workflow.transition").map((k) => k.from));
+  const movedBy = (fn, tables) => catalog.foreign_keys.some((k) => eventTables.has(k.from) && tables.includes(k.to)
+    && new RegExp(`insert\\s+into\\s+${escape(k.from)}(?![\\w$"])`, "i").test(withoutComments(fn.definition)));
 
-  const deployed = new Set(catalog.charts.map((c) => `${c.name}@${c.version}`));
-  const charts = [...catalog.charts, ...files.filter((c) => !deployed.has(`${c.name}@${c.version}`))].map((chart) => {
+  const same = (a) => (b) => a.name === b.name && a.version === b.version;
+  const deployed = catalog.charts.map((chart) => nested(chart, files.find(same(chart))));
+  const charts = [...deployed, ...files.filter((file) => !catalog.charts.some(same(file)))].map((chart) => {
     const tables = [...chartOf].filter(([, name]) => name === chart.name).map(([id]) => id);
     const movers = catalog.functions
-      .filter((f) => sendsEvents.has(f.id) && uses.some((u) => u.from === f.id && tables.includes(u.to)))
+      .filter((f) => movedBy(f, tables) || sendsEvents.has(f.id) && uses.some((u) => u.from === f.id && tables.includes(u.to)))
       .map((f) => f.id);
     const calls = (id) => uses.filter((u) => u.from === id && catalog.functions.some((f) => f.id === u.to)).map((u) => u.to);
     const commands = catalog.functions
@@ -56,13 +62,26 @@ export function link(catalog, files = []) {
   return { ...catalog, uses, charts };
 }
 
+// The workflow schema holds only the states an item can rest in, each with the path of
+// states around it. The file it was generated from still shows the groups.
+function nested(chart, file) {
+  if (!file || !chart.states.every((s) => s.path)) return chart;
+  const within = (id) => chart.states.filter((s) => s.path.includes(id)).reduce((sum, s) => sum + s.items, 0);
+  return { ...chart, states: file.states.map((s) => ({ ...s, items: within(s.id) })), transitions: file.transitions };
+}
+
 /** Shapes a chart from the project's own SCXML parser like a deployed one. */
 export function fromFile(parsed, version) {
   return {
     name: parsed.name,
     version,
     deployed: false,
-    states: [...parsed.states].map(([id, final]) => ({ id, parent: null, initial: id === parsed.initial, final, items: null })),
+    states: [...parsed.states].map(([id, final]) => ({
+      id, final, items: null,
+      // Products update their own parser separately. An older one only knows flat charts.
+      parent: parsed.parents?.get(id) ?? null,
+      initial: parsed.initials?.has(id) ?? id === parsed.initial,
+    })),
     transitions: parsed.edges.map((e) => ({ from: e.from, event: e.event, to: e.target })),
   };
 }

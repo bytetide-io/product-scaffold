@@ -68,7 +68,8 @@ every section either way. "Not applicable, because..." is a valid answer.
   command and see it accepted or refused. "Handle invoices properly" is
   not a rule. "A sent invoice cannot change its lines" is.
 - Use a statechart when people or business rules decide the next step.
-  Charts are flat: states, finals and one target for each event in a state.
+  Charts have states, finals and one target for each event in a state. Group
+  steps into substates when they share an event, such as cancel. No parallel states.
   A decision that depends on data becomes a check in the command, or a
   separate event.
 - Calls the product makes because something changed, such as an email, are queued

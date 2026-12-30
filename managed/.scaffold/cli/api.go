@@ -38,7 +38,7 @@ func apiTest(url string) error {
 	if len(rows) != 1 || len(rows[0]) != 2 || rows[0]["title"] != "Review the project brief" || rows[0]["state"] != "pending" {
 		return fmt.Errorf("unexpected API rows: %v", rows)
 	}
-	resp, err := client.Get(url + "/approval_receipt")
+	resp, err := client.Get(url + "/approval")
 	if err != nil {
 		return err
 	}
