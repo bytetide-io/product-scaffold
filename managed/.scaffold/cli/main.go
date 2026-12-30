@@ -89,7 +89,7 @@ func run(args []string) error {
 		}
 		return err
 	}
-	return errors.New("usage: scaffold new PROJECT TAG | {adopt|update} PROJECT TAG [--keep PATH]... | verify [BASE] | guard | api-test | check | test | inspect [WORKFLOW --json] | health | failures | trace --machine ID --shard ID | diagrams")
+	return errors.New("usage: scaffold new PROJECT TAG | {adopt|update} PROJECT TAG [--keep PATH]... | verify [BASE] | guard | api-test | check | test | inspect [WORKFLOW --json] | health | failures | trace --item UUID | diagrams")
 }
 
 func git(root string, args ...string) ([]byte, error) {

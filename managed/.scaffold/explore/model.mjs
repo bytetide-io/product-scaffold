@@ -15,7 +15,6 @@ function reach(start, next) {
 /** @param {object} catalog Output of catalog.sql. @param {object[]} files Charts parsed from charts/*.scxml. */
 export function link(catalog, files = []) {
   const uses = [];
-  const sendsEvents = new Set();
   const add = (from, to, source) => {
     if (from !== to && !uses.some((u) => u.from === from && u.to === to)) uses.push({ from, to, source });
   };
@@ -27,26 +26,28 @@ export function link(catalog, files = []) {
     for (const relation of catalog.relations) if (mentions(sql, relation.id)) add(fn.id, relation.id, "inferred");
     for (const other of catalog.functions)
       if (other.qualified !== fn.qualified && mentions(sql, other.qualified, true)) add(fn.id, other.id, "inferred");
-    if (mentions(sql, "fsm.notify_state_machine", true)) sendsEvents.add(fn.id);
   }
 
   // A table belongs to a chart when a foreign key pins its fixed chart name.
   const chartOf = new Map();
   for (const key of catalog.foreign_keys) {
-    const column = key.to === "fsm.statechart" && key.columns[key.references.indexOf("name")];
-    if (!column) continue;
+    if (key.to !== "workflow.state") continue;
+    const fixedName = key.columns[key.references.indexOf("workflow")];
     const table = catalog.relations.find((r) => r.id === key.from);
-    const fixed = table.columns.find((c) => c.name === column);
-    const name = fixed.generated && /^'([^']+)'::text$/.exec(fixed.default ?? "")?.[1];
+    const fixed = table.columns.find((c) => c.name === fixedName);
+    const name = fixed?.generated && /^'([^']+)'::text$/.exec(fixed.default ?? "")?.[1];
     if (name) chartOf.set(table.id, name);
   }
+  // Recording an event in a table that follows workflow.transition moves the item it points to.
+  const eventTables = new Set(catalog.foreign_keys.filter((k) => k.to === "workflow.transition").map((k) => k.from));
+  const movedBy = (fn, tables) => catalog.foreign_keys.some((k) => eventTables.has(k.from) && tables.includes(k.to)
+    && new RegExp(`insert\\s+into\\s+${escape(k.from)}(?![\\w$"])`, "i").test(withoutComments(fn.definition)));
 
-  const deployed = new Set(catalog.charts.map((c) => `${c.name}@${c.version}`));
-  const charts = [...catalog.charts, ...files.filter((c) => !deployed.has(`${c.name}@${c.version}`))].map((chart) => {
+  const same = (a) => (b) => a.name === b.name && a.version === b.version;
+  const deployed = catalog.charts.map((chart) => nested(chart, files.find(same(chart))));
+  const charts = [...deployed, ...files.filter((file) => !catalog.charts.some(same(file)))].map((chart) => {
     const tables = [...chartOf].filter(([, name]) => name === chart.name).map(([id]) => id);
-    const movers = catalog.functions
-      .filter((f) => sendsEvents.has(f.id) && uses.some((u) => u.from === f.id && tables.includes(u.to)))
-      .map((f) => f.id);
+    const movers = catalog.functions.filter((f) => movedBy(f, tables)).map((f) => f.id);
     const calls = (id) => uses.filter((u) => u.from === id && catalog.functions.some((f) => f.id === u.to)).map((u) => u.to);
     const commands = catalog.functions
       .filter((f) => f.schema === "api" && [...reach(f.id, calls)].some((id) => movers.includes(id)))
@@ -56,13 +57,27 @@ export function link(catalog, files = []) {
   return { ...catalog, uses, charts };
 }
 
+// The workflow schema holds only what an item can rest in, each with every state that holds
+// then. The file it was generated from still shows the groups and the parallel parts.
+function nested(chart, file) {
+  if (!file) return chart;
+  const within = (id) => chart.states.filter((s) => s.active.includes(id)).reduce((sum, s) => sum + s.items, 0);
+  const active = Object.fromEntries(chart.states.map((s) => [s.id, s.active]));
+  return { ...chart, active, states: file.states.map((s) => ({ ...s, items: within(s.id) })), transitions: file.transitions };
+}
+
 /** Shapes a chart from the project's own SCXML parser like a deployed one. */
 export function fromFile(parsed, version) {
   return {
     name: parsed.name,
     version,
     deployed: false,
-    states: [...parsed.states].map(([id, final]) => ({ id, parent: null, initial: id === parsed.initial, final, items: null })),
+    states: [...parsed.states].map(([id, final]) => ({
+      id, final, items: null,
+      parent: parsed.parents.get(id),
+      parallel: parsed.parallels.has(id),
+      initial: parsed.initials.has(id),
+    })),
     transitions: parsed.edges.map((e) => ({ from: e.from, event: e.event, to: e.target })),
   };
 }

@@ -6,7 +6,7 @@
 
 SELECT format('CREATE ROLE %I NOLOGIN', name)
 FROM unnest(ARRAY[
-  'app_owner', 'app_anon', 'app_member', 'app_dispatcher', 'app_reviewer',
+  'app_owner', 'app_anon', 'app_member', 'app_dispatcher',
   -- These own API commands, so row-level security also applies inside them.
   -- Never grant them to api_authenticator or any login except app_migrator.
   'app_member_command', 'app_dispatcher_command',
@@ -45,6 +45,4 @@ ALTER ROLE app_migrator SET lock_timeout = '3s';
 -- Handing the database over takes membership in its new owner, for a moment.
 GRANT app_migrator TO CURRENT_USER;
 ALTER DATABASE :"DBNAME" OWNER TO app_migrator;
--- Cloud SQL lets only its administrator create extensions.
-CREATE EXTENSION IF NOT EXISTS ltree WITH SCHEMA public;
 REVOKE app_migrator FROM CURRENT_USER;

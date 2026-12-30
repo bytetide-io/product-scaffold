@@ -45,7 +45,14 @@
   people send the events. Test accepted and refused events and access as each
   applicable role. A status column is enough for internal mechanics such as
   the delivery queue's leases and retries, if a CHECK lists its values, only
-  its own commands can write it and tests cover the refused changes. Keep network side effects out of SQL
+  its own commands can write it and tests cover the refused changes.
+- Where the `workflow` schema exists, an item moves only when a command inserts into its
+  event table. Give a new workflow an item table, an event table and one call to
+  `workflow.attach`, as app.approval does. Grant a command role only INSERT on
+  item_id, request_key and event. Never disable those triggers or copy them.
+  Move running items to a new chart version in a migration, with `upgrade.X.Y.Z`
+  transitions that a test follows for every state in use.
+- Keep network side effects out of SQL
   transactions. Store outbox entries in the transaction and dispatch after
   commit. Use request keys for retryable events and money movement.
 - Deploy migrations as a role that is not a superuser, as managed PostgreSQL

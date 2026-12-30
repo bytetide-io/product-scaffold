@@ -6,7 +6,7 @@ SELECT plan(2);
 SELECT is_empty($$
   SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r','p','v','m','f') AND NOT c.relispartition
-    AND n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema','public','sqitch','fsm')
+    AND n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema','public','sqitch')
     AND obj_description(c.oid, 'pg_class') IS NULL
 $$, 'every table and view has a comment');
 SELECT is_empty($$

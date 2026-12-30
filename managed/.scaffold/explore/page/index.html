@@ -17,10 +17,17 @@
     <div id="results"></div>
   </nav>
   <main>
-    <div id="tools"></div>
+    <div id="tools">
+      <fieldset id="schemas"><legend>Schemas</legend></fieldset>
+      <span class="zoom">
+        <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+        <button type="button" id="fit">Fit</button>
+        <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+      </span>
+    </div>
     <div id="diagram" tabindex="0" role="region" aria-label="Diagram"></div>
   </main>
-  <section id="details" aria-label="Details"></section>
+  <section id="details" tabindex="-1" aria-label="Details"></section>
 </div>
 <script src="dagre.js"></script>
 <script type="module" src="app.js"></script>

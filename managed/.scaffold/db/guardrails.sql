@@ -1,8 +1,8 @@
 BEGIN;
 SELECT plan(9);
 
--- Discover product schemas at test time. Sqitch owns its registry and the
--- statechart engine has its own table policies. Still check API access to both.
+-- Discover product schemas at test time. Sqitch owns its registry,
+-- which has no table policies. Still check API access to it.
 CREATE TEMP VIEW product_schemas AS
 SELECT oid, nspname FROM pg_namespace
 WHERE nspname !~ '^pg_' AND nspname <> 'information_schema';
@@ -18,7 +18,7 @@ WHERE c.relkind IN ('r','p','v','f') AND NOT EXISTS (
 
 SELECT is_empty($$
   SELECT oid::regclass FROM pg_temp.product_relations
-  WHERE nspname NOT IN ('fsm','sqitch') AND relkind IN ('r','p')
+  WHERE nspname <> 'sqitch' AND relkind IN ('r','p')
     AND NOT (relrowsecurity AND relforcerowsecurity)
 $$, 'application tables enable and force row-level security');
 SELECT is_empty($$
@@ -32,7 +32,7 @@ SELECT is_empty($$
 $$, 'API views run as the caller');
 SELECT is_empty($$
   SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_temp.product_schemas n ON n.oid = p.pronamespace
-  WHERE n.nspname NOT IN ('fsm','sqitch') AND NOT EXISTS (
+  WHERE n.nspname <> 'sqitch' AND NOT EXISTS (
     SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
       AND d.objid = p.oid AND d.deptype = 'e'
   ) AND (
@@ -55,7 +55,7 @@ SELECT r.oid, r.rolname, r.rolbypassrls, n.oid AS api_schema, n.nspowner AS api_
 FROM pg_roles r CROSS JOIN pg_namespace n
 JOIN pg_database d ON d.datname = current_database()
 WHERE n.nspname = 'api' AND (
-  r.rolname IN ('api_authenticator', 'app_anon', 'app_reviewer')
+  r.rolname IN ('api_authenticator', 'app_anon')
   OR (r.oid NOT IN (n.nspowner, d.datdba) AND NOT r.rolsuper AND r.rolname !~ '^pg_'
     AND (has_schema_privilege(r.oid, n.oid, 'USAGE') OR pg_has_role(r.oid, d.datdba, 'MEMBER')))
 );
@@ -87,7 +87,7 @@ SELECT is_empty($$
   SELECT p.oid::regprocedure, o.rolname
   FROM pg_proc p JOIN pg_temp.product_schemas n ON n.oid = p.pronamespace
   JOIN pg_roles o ON o.oid = p.proowner
-  WHERE p.prosecdef AND n.nspname NOT IN ('fsm','sqitch') AND NOT EXISTS (
+  WHERE p.prosecdef AND n.nspname <> 'sqitch' AND NOT EXISTS (
     SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
       AND d.objid = p.oid AND d.deptype = 'e'
   ) AND (
@@ -97,9 +97,6 @@ SELECT is_empty($$
       EXISTS (
         SELECT FROM pg_class c JOIN pg_temp.product_schemas s ON s.oid = c.relnamespace
         WHERE c.relkind IN ('r','p') AND pg_has_role(o.oid, c.relowner, 'MEMBER')
-      ) OR EXISTS (
-        SELECT FROM pg_temp.product_schemas s
-        WHERE s.nspname = 'fsm' AND has_schema_privilege(o.oid, s.oid, 'USAGE')
       )
     )
   )
@@ -114,7 +111,7 @@ SELECT is_empty($$
   SELECT p.oid::regprocedure::text, o.rolname
   FROM pg_proc p JOIN pg_temp.product_schemas n ON n.oid = p.pronamespace
   JOIN pg_roles o ON o.oid = p.proowner
-  WHERE p.prosecdef AND n.nspname NOT IN ('fsm','sqitch') AND NOT EXISTS (
+  WHERE p.prosecdef AND n.nspname <> 'sqitch' AND NOT EXISTS (
     SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
       AND d.objid = p.oid AND d.deptype = 'e'
   ) AND EXISTS (
@@ -134,7 +131,7 @@ SELECT is_empty($$
   SELECT c.oid::regclass::text, o.rolname
   FROM pg_class c JOIN pg_temp.product_schemas n ON n.oid = c.relnamespace
   JOIN pg_roles o ON o.oid = c.relowner
-  WHERE c.relkind IN ('v','m') AND n.nspname NOT IN ('fsm','sqitch')
+  WHERE c.relkind IN ('v','m') AND n.nspname <> 'sqitch'
     AND NOT coalesce(c.reloptions @> ARRAY['security_invoker=true'], false)
     AND NOT EXISTS (
       SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass

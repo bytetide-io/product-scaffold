@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(4);
+SELECT plan(5);
 SELECT set_config('test.id',id::text,true) FROM app.approval WHERE public_sample;
 INSERT INTO app.assignment SELECT id, '00000000-0000-0000-0000-000000000001', 'alex' FROM app.approval;
 SET LOCAL request.jwt.claims = '{"sub":"alex","tenant":"00000000-0000-0000-0000-000000000001"}';
@@ -28,5 +28,11 @@ END;
 $$;
 SELECT is(api.delivery_metrics()->>'failed','2','final lease expiry moves job to failed');
 SELECT is((SELECT count(*) FROM app.delivery_attempt WHERE ended_at IS NOT NULL AND http_status IS NULL),5::bigint,'all five expired attempts are recorded');
+-- A job that gave up must not hold back the healthy one behind it.
+UPDATE app.delivery SET status = 'leased', lease = gen_random_uuid(), attempts = 5, due_at = now() - interval '2 minutes'
+WHERE approval_id <> current_setting('test.id')::uuid;
+UPDATE app.delivery SET status = 'pending', attempts = 0, due_at = now() - interval '1 minute'
+WHERE approval_id = current_setting('test.id')::uuid;
+SELECT is(api.claim_delivery()->>'approval_id', current_setting('test.id'), 'claiming skips past an exhausted job');
 SELECT * FROM finish();
 ROLLBACK;

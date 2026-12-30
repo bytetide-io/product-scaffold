@@ -11,5 +11,5 @@ views, and SQLSTATE errors. Include a pgTAP test for each caller role and an
 accepted and refused transition for lifecycle changes. Describe new tables, views
 and commands with COMMENT ON. Give new
 commands a command role as owner, never app_owner, and test that a wrong user
-is refused. Run `make access` and `make contracts` and check their diffs. Run `make ci` locally
+is refused. For a new lifecycle, follow "Add a workflow" in README.md. Run `make access` and `make contracts` and check their diffs. Run `make ci` locally
 to check a freshly deployed schema and prove the revert.

@@ -1,11 +1,10 @@
 import { draw } from "./draw.js";
 
 const $ = (id) => document.getElementById(id);
-const hiddenByDefault = ["fsm", "observability"];
+const hidden = new Set(["workflow", "observability"]); // schemas left out of the picture
 let data;
-let hidden = new Set(hiddenByDefault);
-let allColumns = false;
 let scale = null; // null fits the diagram to the space available.
+let shownScale = 1;
 let view = "database";
 let lastChart;
 
@@ -86,7 +85,7 @@ function functionDetails(f) {
 function roleDetails(r) {
   const calls = data.functions.filter((f) => f.callable_by.includes(r.name) || f.callable_by.includes("PUBLIC"));
   const grants = data.relations.flatMap((rel) => rel.grants.filter((g) => [r.name, "PUBLIC"].includes(g.role)).map((g) => ({ rel, g })));
-  const owned = [...data.relations, ...data.functions].filter((x) => x.owner === r.name && x.schema !== "fsm");
+  const owned = [...data.relations, ...data.functions].filter((x) => x.owner === r.name);
   const reachable = (schema) => (r.schemas.includes(schema) ? null : h("span", { class: "quiet" }, ` (cannot open schema ${schema} itself)`));
   const members = data.roles.filter((x) => x.can_become.includes(r.name));
   return [
@@ -100,21 +99,35 @@ function roleDetails(r) {
   ];
 }
 
+// Nobody sends done.state.X. It says where to go when a substate of X reaches a final state.
+const eventName = (event) => (event.startsWith("done.state.") ? "when finished" : event);
+
 function chartDetails(c, stateId) {
   const state = c.states.find((s) => s.id === stateId);
-  const versions = data.charts.filter((x) => x.name === c.name && x.id !== c.id);
+  const around = [];
+  for (let at = state?.parent; at; at = c.states.find((s) => s.id === at).parent) around.push(at);
+  const inside = c.states.filter((s) => state && s.parent === state.id);
+  const stateLink = (name) => h("a", { href: `${href("chart", c.id)}/${encodeURIComponent(name)}` }, name);
+  const upgrades = (c.upgrades ?? []).filter((u) => !state || (c.active?.[u.from] ?? [u.from]).includes(state.id));
   const events = c.transitions.filter((t) => !state || t.from === state.id);
   return [
     h("h2", {}, state ? `${c.name}: ${state.id}` : `${c.name} ${c.version}`),
     state && h("p", {}, h("a", { href: href("chart", c.id) }, `All of ${c.name} ${c.version}`)),
     !c.deployed && h("p", {}, h("span", { class: "badge" }, "not deployed"), " This version only exists as a file in charts/."),
-    state && h("p", {}, [state.initial && "Items start here.", state.final && "Final: nothing leaves this state."].filter(Boolean).join(" ")),
+    state && h("p", {}, [state.parallel && "All its parts are active at the same time.", state.initial && "Items start here.", state.final && (state.parent ? `Final: finishes ${state.parent}.` : "Final: nothing leaves this state.")].filter(Boolean).join(" ")),
     state && c.deployed && h("p", {}, `${state.items} ${state.items === 1 ? "item is" : "items are"} here now.`),
-    section("Accepted events", list(events.map((t) => `${state ? "" : `${t.from}: `}${t.event}, then ${t.to}`), "None.")),
+    around.length ? section("Inside", list(around.map(stateLink))) : null,
+    inside.length ? section("Substates", list(inside.map((s) => stateLink(s.id)))) : null,
+    section("Accepted events", list([
+      ...events.map((t) => `${state ? "" : `${t.from}: `}${eventName(t.event)}, then ${t.to}`),
+      ...around.flatMap((outer) => c.transitions.filter((t) => t.from === outer && !t.event.startsWith("done."))
+        .map((t) => h("span", {}, `${t.event}, then ${t.to} (from `, stateLink(outer), ")"))),
+    ], "None.")),
+    upgrades.length ? section("Upgrades by migration", list(upgrades.map((u) => h("span", {}, `${state ? "" : `${u.from}: `}to `,
+      h("a", { href: href("chart", `${c.name}@${u.version}`) }, u.version), `, then ${u.to}`)))) : null,
     section("Commands that send events", list(c.commands.map((id) => h("span", {}, linkTo(id), " ", inferred("inferred"), ", callable by ",
       joined(command(id).callable_by.map(roleLink)))), "None found.")),
     section("Tables that follow it", list(c.tables.map(linkTo), "None found. A table is linked when a foreign key fixes its chart name.")),
-    versions.length ? section("Other versions", list(versions.map((x) => h("a", { href: href("chart", x.id) }, x.version)))) : null,
   ];
 }
 
@@ -123,40 +136,31 @@ function databaseDiagram(selected) {
   const ids = new Set(shown.map((r) => r.id));
   const boxes = shown.map((r) => {
     const linked = new Set(data.foreign_keys.filter((k) => k.from === r.id).flatMap((k) => k.columns));
-    const columns = r.columns.filter((c) => allColumns || (r.kind === "table" && (c.key || linked.has(c.name))));
+    const columns = r.columns.filter((c) => r.kind === "table" && (c.key || linked.has(c.name)));
     return { id: r.id, href: href("relation", r.id), title: r.id, kind: r.kind === "table" ? "table" : "view", lines: columns.map((c) => `${c.name} ${c.type}`) };
   });
   const between = (a) => ids.has(a.from) && ids.has(a.to);
   const arrows = [
     ...data.foreign_keys.filter(between).map((k) => ({ from: k.from, to: k.to, kind: "key" })),
-    ...data.uses.filter((u) => between(u)).map((u) => ({ from: u.from, to: u.to, kind: "reads" })),
+    ...data.uses.filter(between).map((u) => ({ from: u.from, to: u.to, kind: "reads" })),
   ];
-  return { boxes, arrows, label: "Tables, views and how they connect", selected };
+  return [boxes, arrows, { label: "Tables, views and how they connect", selected }];
 }
 
 function chartDiagram(c, stateId) {
   const boxes = c.states.map((s) => ({
-    id: s.id, href: `${href("chart", c.id)}/${encodeURIComponent(s.id)}`, title: s.id, kind: `state${s.final ? " final" : ""}`,
-    lines: [[s.initial && "start", s.final && "final", s.parent && `in ${s.parent}`].filter(Boolean).join(", "), s.items == null ? "" : `${s.items} now`].filter(Boolean),
+    id: s.id, parent: s.parent, href: `${href("chart", c.id)}/${encodeURIComponent(s.id)}`, title: s.id, kind: `state${s.final ? " final" : ""}`,
+    lines: [[s.parallel && "all parts at once", s.initial && "start", s.final && "final"].filter(Boolean).join(", "), s.items == null ? "" : `${s.items} now`].filter(Boolean),
   }));
-  const arrows = c.transitions.map((t) => ({ from: t.from, to: t.to, label: t.event, kind: "moves" }));
-  return { boxes, arrows, label: `Statechart ${c.name} ${c.version}`, selected: stateId };
+  const arrows = c.transitions.map((t) => ({ from: t.from, to: t.to, label: eventName(t.event), kind: "moves" }));
+  return [boxes, arrows, { label: `Statechart ${c.name} ${c.version}`, selected: stateId }];
 }
 
-function tools(isDatabase, current) {
-  const zoom = (factor) => () => { scale = Math.min(3, Math.max(0.2, actual * factor)); render(); };
-  const check = (text, checked, change) => h("label", {}, h("input", { type: "checkbox", checked, onchange: change }), text);
+function schemaFilter() {
+  const toggle = ({ target }) => { if (target.checked) hidden.delete(target.value); else hidden.add(target.value); render(); };
   const schemas = [...new Set(data.relations.map((r) => r.schema))].sort();
-  return [
-    ...(isDatabase
-      ? [h("fieldset", {}, h("legend", {}, "Schemas"), schemas.map((s) => check(s, !hidden.has(s), (e) => { if (e.target.checked) hidden.delete(s); else hidden.add(s); render(); }))),
-        check("All columns", allColumns, (e) => { allColumns = e.target.checked; render(); })]
-      : [h("label", {}, "Statechart ", h("select", { onchange: (e) => { location.hash = href("chart", e.target.value); } },
-        data.charts.map((c) => h("option", { value: c.id, selected: c.id === current }, `${c.name} ${c.version}${c.deployed ? "" : " (not deployed)"}`))))]),
-    h("span", { class: "zoom" }, h("button", { type: "button", "aria-label": "Zoom out", onclick: zoom(1 / 1.25) }, "−"),
-      h("button", { type: "button", onclick: () => { scale = null; render(); } }, "Fit"),
-      h("button", { type: "button", "aria-label": "Zoom in", onclick: zoom(1.25) }, "+")),
-  ];
+  $("schemas").replaceChildren(h("legend", {}, "Schemas"),
+    ...schemas.map((s) => h("label", {}, h("input", { type: "checkbox", value: s, onchange: toggle }), s)));
 }
 
 function index() {
@@ -180,8 +184,9 @@ function index() {
   $("results").replaceChildren(...(found.length ? found : [h("p", { class: "quiet" }, "Nothing matches.")]));
 }
 
-let actual = 1;
-function render() {
+function render(navigated = false) {
+  const focused = document.activeElement;
+  const place = focused.closest("#diagram, #results")?.id;
   let parts;
   try {
     parts = location.hash.split("/").slice(1).map(decodeURIComponent);
@@ -192,7 +197,7 @@ function render() {
   const item = { relation, function: command, chart, role: (name) => data.roles.find((r) => r.name === name) }[kind]?.(id);
   if (kind === "chart" || kind === "statecharts") view = "statecharts";
   if (kind === "relation" || kind === "database") view = "database";
-  if (kind === "relation" && item) hidden.delete(item.schema);
+  if (kind === "relation" && item && navigated) hidden.delete(item.schema);
   if (kind === "chart" && item) lastChart = item.id;
   const shownChart = chart(lastChart) ?? data.charts.at(-1);
   const isDatabase = view === "database";
@@ -207,25 +212,30 @@ function render() {
     : chartDetails(shownChart, stateId);
   $("details").replaceChildren(...details.flat().filter(Boolean));
 
-  const focused = document.activeElement?.closest?.("#diagram a")?.getAttribute("href");
+  $("schemas").hidden = !isDatabase;
+  for (const box of $("schemas").querySelectorAll("input")) box.checked = !hidden.has(box.value);
   const picture = isDatabase ? databaseDiagram(kind === "relation" ? id : null) : shownChart && chartDiagram(shownChart, kind === "chart" ? stateId : null);
-  $("tools").replaceChildren(...tools(isDatabase, shownChart?.id));
   const area = $("diagram");
-  if (!picture?.boxes.length) {
+  if (!picture?.[0].length) {
     area.replaceChildren(h("p", { class: "quiet" }, isDatabase ? "No tables in the chosen schemas." : "No statecharts yet."));
   } else {
-    let drawing = draw(picture.boxes, picture.arrows, { ...picture, scale: 1 });
-    actual = scale ?? Math.min(1, (area.clientWidth - 8) / drawing.width, (area.clientHeight - 8) / drawing.height);
-    drawing.image.setAttribute("width", drawing.width * actual);
-    drawing.image.setAttribute("height", drawing.height * actual);
-    area.replaceChildren(drawing.image);
-    if (focused) [...area.querySelectorAll("a")].find((a) => a.getAttribute("href") === focused)?.focus();
+    const { image, width, height } = draw(...picture);
+    shownScale = scale ?? Math.min(1, (area.clientWidth - 8) / width, (area.clientHeight - 8) / height);
+    image.setAttribute("width", width * shownScale);
+    image.setAttribute("height", height * shownScale);
+    area.replaceChildren(image);
   }
   for (const a of document.querySelectorAll("header a")) {
     if (a.getAttribute("href") === `#/${view}`) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
   index();
+
+  // The link that was followed has been drawn again. Keep the keyboard on it, or move to what it opened.
+  if (!focused.isConnected) {
+    const again = place && [...$(place).querySelectorAll("a")].find((a) => a.getAttribute("href") === focused.getAttribute("href"));
+    (again || $("details")).focus({ preventScroll: true });
+  }
 }
 
 async function load() {
@@ -235,14 +245,19 @@ async function load() {
     if (!response.ok) throw new Error(await response.text());
     data = await response.json();
     $("notice").textContent = data.warnings.join("\n");
-    render();
+    schemaFilter();
+    render(true);
   } catch (error) {
     $("notice").textContent = error.message;
   }
 }
 
-addEventListener("hashchange", () => { if (data) { render(); $("details").scrollTop = 0; } });
+addEventListener("hashchange", () => { if (data) { render(true); $("details").scrollTop = 0; } });
 addEventListener("resize", () => { if (data && scale === null) render(); });
 $("search").addEventListener("input", () => { if (data) index(); });
 $("reload").addEventListener("click", load);
+const zoom = (id, next) => $(id).addEventListener("click", () => { scale = next(); if (data) render(); });
+zoom("zoom-out", () => Math.max(0.2, shownScale / 1.25));
+zoom("fit", () => null);
+zoom("zoom-in", () => Math.min(3, shownScale * 1.25));
 await load();

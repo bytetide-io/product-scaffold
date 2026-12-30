@@ -1,88 +1,110 @@
 BEGIN;
-SET LOCAL search_path = pg_catalog, public, pg_temp;
-
-INSERT INTO fsm.statechart(name, version) VALUES ('approval', fsm.to_semver('1.0.0'));
-INSERT INTO fsm.state(statechart_id, id, name, is_initial, is_final)
-SELECT c.id, s.id, s.id, s.is_initial, s.is_final
-FROM fsm.statechart c
-CROSS JOIN (VALUES ('pending', true, false), ('approved', false, true)) s(id, is_initial, is_final)
-WHERE c.name = 'approval';
-INSERT INTO fsm.transition(statechart_id, event, source_state, target_state)
-SELECT id, 'approve', 'pending', 'approved' FROM fsm.statechart WHERE name = 'approval';
-
+SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL ROLE app_owner;
 CREATE TABLE app.approval (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   title text NOT NULL,
   public_sample boolean NOT NULL DEFAULT false,
-  machine_id bigint NOT NULL
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  workflow text GENERATED ALWAYS AS ('approval'::text) STORED,
+  version text NOT NULL,
+  state text NOT NULL,
+  FOREIGN KEY (workflow, version, state) REFERENCES workflow.state
 );
-ALTER TABLE app.approval ENABLE ROW LEVEL SECURITY;
-ALTER TABLE app.approval FORCE ROW LEVEL SECURITY;
-CREATE POLICY approval_owner ON app.approval TO app_owner USING (true);
-CREATE POLICY approval_sample ON app.approval FOR SELECT TO app_anon USING (public_sample);
+CREATE INDEX approval_state ON app.approval(state, id);
+CREATE INDEX approval_version ON app.approval(version, state);
+COMMENT ON TABLE app.approval IS 'Something a reviewer must decide on. Its state follows the approval statechart.';
+COMMENT ON COLUMN app.approval.public_sample IS 'Anyone may read this approval without signing in.';
+COMMENT ON COLUMN app.approval.state IS 'Changes only when an event is recorded in app.approval_event.';
 
-CREATE TABLE app.approval_receipt (
-  approval_id uuid NOT NULL REFERENCES app.approval(id),
+-- Every accepted event, once. The request key makes a retry return the first result.
+CREATE TABLE app.approval_event (
+  item_id uuid NOT NULL REFERENCES app.approval ON DELETE CASCADE,
   request_key uuid NOT NULL,
   event text NOT NULL,
-  PRIMARY KEY (approval_id, request_key)
+  seq integer NOT NULL,
+  at timestamptz NOT NULL,
+  workflow text GENERATED ALWAYS AS ('approval'::text) STORED,
+  version text NOT NULL,
+  from_state text NOT NULL,
+  to_version text NOT NULL,
+  to_state text NOT NULL,
+  PRIMARY KEY (item_id, request_key),
+  UNIQUE (item_id, seq),
+  FOREIGN KEY (workflow, version, from_state, event, to_version, to_state)
+    REFERENCES workflow.transition (workflow, version, from_state, event, to_version, to_state)
 );
-ALTER TABLE app.approval_receipt ENABLE ROW LEVEL SECURITY;
-ALTER TABLE app.approval_receipt FORCE ROW LEVEL SECURITY;
-CREATE POLICY receipt_owner ON app.approval_receipt TO app_owner USING (true);
+COMMENT ON TABLE app.approval_event IS
+  'One row per accepted event, with the state it led to. Inserting one moves the approval.';
+SELECT workflow.attach('approval', 'app.approval', 'app.approval_event');
 
--- SECURITY DEFINER reads only the already-authorized view row's state. The
--- public role cannot use it to enumerate machines outside that view.
-CREATE FUNCTION app.approval_state(p_id uuid) RETURNS text
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT active.state_id
-    FROM app.approval a
-    JOIN fsm.state_machine_state active ON active.state_machine_id = a.machine_id
-   WHERE a.id = p_id AND a.public_sample
-     AND active.exited_at IS NULL
+-- Explicit grants per tenant, subject and approval.
+CREATE TABLE app.assignment (
+  approval_id uuid PRIMARY KEY REFERENCES app.approval,
+  tenant_id uuid NOT NULL,
+  reviewer text NOT NULL CHECK (reviewer <> '')
+);
+CREATE INDEX assignment_reviewer ON app.assignment(reviewer, (tenant_id::text));
+COMMENT ON TABLE app.assignment IS 'The one reviewer, within a tenant, who may see and decide an approval.';
+
+ALTER TABLE app.approval ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app.approval FORCE ROW LEVEL SECURITY;
+ALTER TABLE app.approval_event ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app.approval_event FORCE ROW LEVEL SECURITY;
+ALTER TABLE app.assignment ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app.assignment FORCE ROW LEVEL SECURITY;
+CREATE POLICY approval_owner ON app.approval TO app_owner USING (true);
+CREATE POLICY event_owner ON app.approval_event TO app_owner USING (true);
+CREATE POLICY assignment_owner ON app.assignment TO app_owner USING (true);
+
+-- Subjects and tenants come from verified JWTs. Missing claims match nothing.
+CREATE FUNCTION app.is_assignee(p_tenant uuid, p_reviewer text) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT p_tenant::text = nullif(pg_catalog.current_setting('request.jwt.claims', true), '')::jsonb->>'tenant'
+     AND p_reviewer = nullif(pg_catalog.current_setting('request.jwt.claims', true), '')::jsonb->>'sub'
 $$;
-GRANT EXECUTE ON FUNCTION app.approval_state(uuid) TO app_anon;
+COMMENT ON FUNCTION app.is_assignee(uuid, text) IS 'Is the signed-in user this reviewer in this tenant?';
+GRANT EXECUTE ON FUNCTION app.is_assignee(uuid, text) TO app_member, app_member_command;
+
+-- These policies are the one place that decides who may see and move an approval.
+-- Commands inherit them. The array is built once per query and lets PostgreSQL use
+-- the index. IN (SELECT ...) would read every approval instead.
+CREATE POLICY assignment_self ON app.assignment FOR SELECT TO app_member, app_member_command
+  USING (app.is_assignee(tenant_id, reviewer));
+CREATE POLICY approval_assigned ON app.approval FOR SELECT TO app_member, app_member_command
+  USING (id = ANY (ARRAY(SELECT approval_id FROM app.assignment)));
+CREATE POLICY approval_sample ON app.approval FOR SELECT TO app_anon USING (public_sample);
+CREATE POLICY event_assigned ON app.approval_event TO app_member_command
+  USING (EXISTS (SELECT FROM app.approval a WHERE a.id = item_id));
+GRANT SELECT ON app.assignment TO app_member, app_member_command;
+GRANT SELECT (id, title, workflow, version, state) ON app.approval TO app_member, app_member_command;
+GRANT SELECT (id, title, state) ON app.approval TO app_anon;
+-- A command names the item, the key and the event. The statechart fills in the rest.
+GRANT SELECT, INSERT (item_id, request_key, event) ON app.approval_event TO app_member_command;
+
 CREATE VIEW api.approvals WITH (security_invoker = true) AS
-SELECT id, title, app.approval_state(id) AS state FROM app.approval;
-GRANT SELECT (id, title) ON app.approval TO app_anon;
+SELECT id, title, state FROM app.approval;
+COMMENT ON VIEW api.approvals IS 'Approvals marked as public samples.';
 GRANT SELECT ON api.approvals TO app_anon;
+CREATE VIEW api.my_approvals WITH (security_invoker = true) AS
+SELECT id, title, state, workflow.available_events(workflow, version, state) AS events FROM app.approval;
+COMMENT ON VIEW api.my_approvals IS 'Approvals assigned to the signed-in reviewer, with the events they may send now.';
+GRANT SELECT ON api.my_approvals TO app_member;
 
-CREATE FUNCTION api.approval_event(p_id uuid, p_event text, p_request_key uuid) RETURNS text
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
-AS $$
-DECLARE
-  machine bigint;
-  prior_event text;
-BEGIN
-  IF p_request_key IS NULL OR p_event IS NULL THEN
-    RAISE EXCEPTION 'event and request key are required' USING ERRCODE = '22004';
-  END IF;
-  SELECT machine_id INTO machine FROM app.approval WHERE id = p_id FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'approval not found' USING ERRCODE = 'PT404';
-  END IF;
-  SELECT event INTO prior_event FROM app.approval_receipt
-  WHERE approval_id = p_id AND request_key = p_request_key;
-  IF FOUND THEN
-    IF prior_event IS DISTINCT FROM p_event THEN
-      RAISE EXCEPTION 'request key already used for another event' USING ERRCODE = 'PT409';
-    END IF;
-    RETURN 'approved';
-  END IF;
-  IF NOT coalesce(fsm.is_valid_transition(machine_id => machine, event_name => p_event), false) THEN
-    RAISE EXCEPTION 'transition refused' USING ERRCODE = 'PT409';
-  END IF;
-  PERFORM fsm.notify_state_machine(machine_id => machine, event_name => p_event);
-  INSERT INTO app.approval_receipt VALUES (p_id, p_request_key, p_event);
-  RETURN 'approved';
-END;
+-- A command belongs to the role it runs as, which may create objects in api only here.
+GRANT USAGE, CREATE ON SCHEMA api TO app_member_command;
+SET LOCAL ROLE app_member_command;
+CREATE FUNCTION api.review(p_id uuid, p_event text, p_request_key uuid) RETURNS text
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+  INSERT INTO app.approval_event(item_id, request_key, event) VALUES (p_id, p_request_key, p_event);
+  SELECT to_state FROM app.approval_event WHERE (item_id, request_key) = (p_id, p_request_key);
 $$;
-GRANT EXECUTE ON FUNCTION api.approval_event(uuid, text, uuid) TO app_reviewer;
+COMMENT ON FUNCTION api.review(uuid, text, uuid) IS
+  'Send an event such as approve to an assigned approval. Repeat the request key to retry safely.';
+GRANT EXECUTE ON FUNCTION api.review(uuid, text, uuid) TO app_member;
+SET LOCAL ROLE app_owner;
+REVOKE USAGE, CREATE ON SCHEMA api FROM app_member_command;
 
-INSERT INTO app.approval (title, public_sample, machine_id)
-SELECT 'Review the project brief', true, id FROM fsm.start_machine_with_latest_statechart('approval');
-INSERT INTO app.approval (title, machine_id)
-SELECT 'Private approval fixture', id FROM fsm.start_machine_with_latest_statechart('approval');
+INSERT INTO app.approval (title, public_sample) VALUES
+  ('Review the project brief', true), ('Private approval fixture', false);
 COMMIT;

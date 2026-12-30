@@ -10,14 +10,15 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
 var workflowName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,49}$`)
 
+var itemID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
 func diagnosticArgs(args []string) ([]string, error) {
-	usage := errors.New("expected health | failures | inspect WORKFLOW | trace --machine ID --shard ID (optional --json)")
+	usage := errors.New("expected health | failures | inspect WORKFLOW | trace --item UUID (optional --json)")
 	if len(args) == 0 {
 		return nil, usage
 	}
@@ -26,7 +27,7 @@ func diagnosticArgs(args []string) ([]string, error) {
 	flags.SetOutput(io.Discard)
 	flags.Bool("json", false, "machine-readable output (default)")
 	var params []string
-	var machine, shard string
+	var item string
 	switch name {
 	case "health", "failures":
 	case "inspect":
@@ -36,8 +37,7 @@ func diagnosticArgs(args []string) ([]string, error) {
 		params = append(params, "-v", "workflow="+rest[0])
 		rest = rest[1:]
 	case "trace":
-		flags.StringVar(&machine, "machine", "", "machine id")
-		flags.StringVar(&shard, "shard", "", "shard id")
+		flags.StringVar(&item, "item", "", "item id")
 	default:
 		return nil, usage
 	}
@@ -45,12 +45,10 @@ func diagnosticArgs(args []string) ([]string, error) {
 		return nil, usage
 	}
 	if name == "trace" {
-		m, machineErr := strconv.ParseUint(machine, 10, 63)
-		s, shardErr := strconv.ParseUint(shard, 10, 63)
-		if machineErr != nil || shardErr != nil || m == 0 {
+		if !itemID.MatchString(item) {
 			return nil, usage
 		}
-		params = append(params, "-v", fmt.Sprintf("machine=%d", m), "-v", fmt.Sprintf("shard=%d", s))
+		params = append(params, "-v", "item="+item)
 	}
 	return params, nil
 }
