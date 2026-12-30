@@ -45,3 +45,12 @@ web-check:
 	@cd web && npx --no-install eslint --config ../.scaffold/web/eslint.config.mjs --max-warnings 0 .
 	@cd web && npx --no-install knip --config ../.scaffold/web/knip.json --no-progress --no-config-hints
 	@cd web && npx --no-install playwright test --project desktop --project phone
+
+# Browse the development database and statecharts. The JSON form is for scripts and
+# agents, and reads the database as it is without starting or migrating it.
+.PHONY: explore explore-json
+explore: db-deploy
+	@node .scaffold/explore/server.mjs
+
+explore-json:
+	@node .scaffold/explore/server.mjs --json

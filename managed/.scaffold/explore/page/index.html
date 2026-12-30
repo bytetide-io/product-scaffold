@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explorer</title>
+<link rel="stylesheet" href="style.css">
+<header>
+  <h1>Explorer</h1>
+  <nav aria-label="Views"><a href="#/database">Database</a><a href="#/statecharts">Statecharts</a></nav>
+  <button type="button" id="reload">Reload</button>
+</header>
+<div id="notice" role="status"></div>
+<div id="layout">
+  <nav id="index" aria-label="Everything in the database">
+    <label for="search">Search</label>
+    <input id="search" type="search" autocomplete="off">
+    <div id="results"></div>
+  </nav>
+  <main>
+    <div id="tools"></div>
+    <div id="diagram" tabindex="0" role="region" aria-label="Diagram"></div>
+  </main>
+  <section id="details" aria-label="Details"></section>
+</div>
+<script src="dagre.js"></script>
+<script type="module" src="app.js"></script>
+</html>
