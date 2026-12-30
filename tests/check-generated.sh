@@ -111,6 +111,8 @@ SET search_path = pg_catalog, pg_temp AS 'UPDATE app.approval SET title = p_titl
 GRANT EXECUTE ON FUNCTION app.careless_rename(uuid, text) TO app_member_command;
 CREATE VIEW app.careless_view AS SELECT title FROM app.approval;
 GRANT SELECT ON app.careless_view TO app_member_command;
+CREATE VIEW app.careless_delete AS SELECT id FROM app.approval;
+GRANT DELETE ON app.careless_delete TO app_member_command;
 CREATE FUNCTION app.careless_trigger() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS 'BEGIN UPDATE app.approval SET title = NEW.title WHERE id = NEW.id; RETURN NEW; END';
 CREATE TABLE app.careless_write (id uuid, title text);
@@ -122,7 +124,7 @@ ALTER ROLE app_anon SET statement_timeout = 0;
 ALTER ROLE app_migrator RESET lock_timeout;
 COMMIT;
 \i /guardrails.sql
-DROP VIEW app.careless_view;
+DROP VIEW app.careless_view, app.careless_delete;
 DROP TABLE app.careless_write;
 DROP FUNCTION app.careless_trigger();
 DROP FUNCTION app.careless_rename(uuid, text);
@@ -131,7 +133,7 @@ ALTER ROLE app_anon SET statement_timeout = '2s';
 ALTER ROLE app_migrator SET lock_timeout = '3s';
 SQL
 )
-for found in '"app.careless_rename(uuid,text)",app_owner' 'app.careless_view,app_owner' '"app.careless_trigger()",app_owner' \
+for found in '"app.careless_rename(uuid,text)",app_owner' 'app.careless_view,app_owner' 'app.careless_delete,app_owner' '"app.careless_trigger()",app_owner' \
   'app_member,lock_timeout' 'app_anon,statement_timeout' 'app_migrator,lock_timeout'; do
   if ! echo "$report" | grep -qF "($found)"; then
     echo "$report" >&2
