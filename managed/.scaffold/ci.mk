@@ -38,12 +38,14 @@ ci db-roundtrip:
 
 # The frontend rules come from this release. A product records exceptions in
 # web/exceptions.json. The steps run cheapest first.
-.PHONY: web-check
-web-check:
+.PHONY: web-check web-static
+web-static:
 	@cd web && node ../.scaffold/web/check.mjs
 	@cd web && npx --no-install tsc
 	@cd web && npx --no-install eslint --config ../.scaffold/web/eslint.config.mjs --max-warnings 0 .
 	@cd web && npx --no-install knip --config ../.scaffold/web/knip.json --no-progress --no-config-hints
+
+web-check: web-static
 	@cd web && npx --no-install playwright test --project desktop --project phone
 
 # Browse the development database and statecharts. The JSON form is for scripts and

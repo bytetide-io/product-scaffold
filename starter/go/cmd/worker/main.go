@@ -98,6 +98,18 @@ func (w worker) once(ctx context.Context) (bool, error) {
 	return true, err
 }
 
+// The alerts in Terraform read this line, and also notice when it stops.
+func (w worker) report(ctx context.Context) error {
+	var metrics map[string]any
+	status, err := w.post(ctx, w.api+"/rpc/delivery_metrics", w.token, "", struct{}{}, &metrics)
+	if err != nil {
+		slog.Error("queue metrics failed", "rpc_status", status)
+		return err
+	}
+	slog.Info("queue", "metrics", metrics)
+	return nil
+}
+
 func validEndpoint(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.User == nil && u.Hostname() != "" && u.RawQuery == "" && u.Fragment == "" &&
@@ -122,7 +134,12 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	var reported time.Time
 	for ctx.Err() == nil {
+		if time.Since(reported) >= time.Minute {
+			reported = time.Now()
+			_ = w.report(ctx)
+		}
 		found, err := w.once(ctx)
 		if !found || err != nil {
 			select {

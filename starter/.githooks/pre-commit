@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse a commit that fails the fast checks. CI runs them again with the rest.
+exec make --no-print-directory quick-check

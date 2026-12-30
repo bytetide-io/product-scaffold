@@ -38,7 +38,8 @@ only the events PostgreSQL allows. For production, replace `takeTokenFromUrl` in
 idempotency, and anonymous permissions as actual database roles. Replace the
 sample with a forward migration once it has been deployed to a shared system.
 
-`make check` checks Go and runs `make web-check`, which covers the frontend. `make ci` also starts the local
+`make setup` also turns on a pre-commit hook. It runs `make quick-check`, which needs no
+database or browser. `make check` adds the Go tests and runs `make web-check`, which covers the frontend. `make ci` also starts the local
 stack, proves Sqitch reverts, runs pgTAP, and checks the HTTP API. It creates
 a disposable database and chooses a free API port. `make db-roundtrip` runs
 just the migration checks in its own disposable database. Both targets ignore
@@ -73,7 +74,7 @@ tables, views and commands with `COMMENT ON` in their migration, and the page sh
 starting or migrating the database. Both connect as the local superuser in a read-only transaction
 and output definitions and counts, never row contents. The page only answers on this
 computer. Set `EXPLORE_PORT` if 4400 is taken.
-Infrastructure is not shown, because Terraform describes only the gateway so far.
+Infrastructure is not shown. Read [infra/](infra/README.md) for that.
 
 ## Change the frontend
 
@@ -138,8 +139,15 @@ automatically replay an ambiguous non-idempotent operation without reconciliatio
 The example retries network failures, 408, 429 and 5xx after 10, 20, 40 and 80 seconds.
 A crashed worker's lease expires after one minute. Five attempts exhaust the budget.
 These are starter choices. Adapt them to the provider's retention and retry contract.
-Inspect api.delivery_metrics() as app_dispatcher. Alert on failed jobs, expired leases
-and increasing oldest_seconds. Correlate worker JSON logs by job with app.delivery_attempt.
+The worker logs api.delivery_metrics() every minute, and [the alerts](infra/README.md#when-an-alert-arrives)
+watch recently_failed and oldest_seconds. To pause sending while the rest of the product keeps
+working, run this as app_migrator. Jobs wait in the queue until you turn it on again:
+
+```sql
+UPDATE app.feature SET enabled = false WHERE name = 'deliveries';
+```
+
+Correlate worker JSON logs by job with app.delivery_attempt.
 A null status on a closed attempt indicates lease expiry. Reconcile with provider records
 before manual recovery. The rollback refuses to discard assignments or notification history.
 

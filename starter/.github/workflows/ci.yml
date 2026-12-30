@@ -38,4 +38,5 @@ jobs:
           go -C "$RUNNER_TEMP/base/.scaffold/cli" build -o "$RUNNER_TEMP/scaffold" .
           "$RUNNER_TEMP/scaffold" verify "$BASE"
       - run: make setup
+      - run: make audit
       - run: make ci tf-check

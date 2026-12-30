@@ -24,10 +24,10 @@ established rules as features, teams and AI models change.
 
 ## Six design principles
 
-1. **Database-centric architecture.** If a product rule can run in PostgreSQL,
-   implement it there. PostgREST exposes views and commands. React collects
-   input and presents results. Reserve Go for work that must happen outside
-   the database.
+1. **Database-centric architecture.** PostgreSQL decides: permissions, rules
+   and state changes live there. PostgREST exposes views and commands. React
+   collects input and presents results. Reserve Go for external calls and for
+   heavy or long work that would hold up the database.
 2. **Explicit statecharts.** When business rules or people decide the next
    step, define which events each state accepts and where they lead. Internal
    mechanics such as delivery retries can use a constrained status column.
@@ -47,12 +47,16 @@ established rules as features, teams and AI models change.
 
 Can a caller skip the browser and Go service, call the command directly and
 still get the right decision? Test that in SQL. Permissions, validation,
-calculations, state transitions and retry decisions must hold for every caller.
+everyday calculations, state transitions and retry decisions must hold for every caller.
 
 For example, if approval requires an email, PostgreSQL records the approval
 and queues the email in the same transaction. After commit, Go calls the mail
 provider and passes the outcome to a database command. PostgreSQL decides
 whether to retry. The Go worker needs no approval rules or table write grants.
+
+Heavy calculation, large files and processes that wait for a deadline follow the
+same path. SQL queues the job and checks the result, and the work itself runs in
+a worker, so it cannot slow down everyone else's requests.
 
 ## Why statecharts belong in the database
 
@@ -118,6 +122,9 @@ agent misses an instruction.
   runs browser tests with accessibility checks. Its messages say what to do instead.
   Inline disable comments have no effect. Exceptions are lines in
   `web/exceptions.json` that a reviewer sees.
+- `make setup` turns on a [pre-commit hook](starter/.githooks/pre-commit) that runs
+  the checks which need no database or browser. `make audit` fails CI when code
+  we ship or call has a known serious vulnerability.
 - `make ci` deploys, reverts and redeploys migrations in a disposable
   environment, then exercises the database, the HTTP API and one browser journey. Product teams add
   tests for the business rules only they can define.
@@ -243,10 +250,11 @@ shared file permanently. During adoption, `--keep` requires an existing local
 file. The `new` command always installs the complete release. Once you've
 reviewed the diff, run your usual CI and merge when you are ready.
 
-The first release covers local development, database checks, starter CI and
-the agent harness, plus an independently usable Cloud Run module. Production
-identity, state backends, the Cloud SQL and PostgREST deployment, and release
-approvals are configured in the adopting product.
+The scaffold covers local development, database checks, starter CI, the agent
+harness, and Terraform for the database, its migrations, the API, the worker and
+their alerts. Identity, the Terraform state backend, web hosting and release
+approvals are configured in the adopting product. The Terraform is validated and
+planned against a stand-in in CI. It has not yet run against Google Cloud.
 
 ## Run the harness
 
@@ -288,7 +296,7 @@ Run `go -C managed/.scaffold/cli test -race ./...` from this checkout. The
 tests create two local release tags in a temporary repository and prove creation,
 adoption, updates, and preservation of local edits. For a release, generate a
 fresh product and run `make setup`, `sh "$SCAFFOLD_SOURCE/tests/check-generated.sh"`
-and `make tf-check` from its root. The script runs CI, checks that development
+and `make tf-check` from its root. Run `sh "$SCAFFOLD_SOURCE/tests/check-cloud-database.sh"` there too. The script runs CI, checks that development
 data survives both rollback targets and exercises the checks on new schemas.
 Use a new tag for each release and leave published tags in place.
 
@@ -387,6 +395,23 @@ Nothing runs until the product adopts them, so plan one PR for it.
    what `make web-check` reports. Use `web/exceptions.json` for files you will fix later.
 4. Port the `setup`, `check` and `ci-approval-api-test` targets from the starter Makefile.
    Adapt `test/journey.spec.ts` to your main journey.
+
+### Upgrade to the cloud stack, switches and local checks
+
+1. Copy `database/init/00-roles.sql` and `01-local.sql` over `00-local-roles.sql`, with your
+   own roles, and the two password variables in `compose.yaml`. In `deploy/core.sql` and
+   `revert/core.sql`, remove the lines that create and drop `ltree`. Existing databases
+   keep it. Recreate local volumes or leave them as they are.
+2. Append the `operations` change after `descriptions`, with its scripts and tests.
+   Skip `claim_delivery` if you changed yours, but keep `recently_failed` and `paused`
+   in `delivery_metrics`, because the alerts read them. Take the worker's `report`.
+3. Copy `database/Dockerfile`, `database/.dockerignore`, `infra/` and the `images`, `tf-check`
+   and check targets of the Makefile. Existing Terraform roots can keep using the
+   `cloud-run` module alone. The new `product` module creates a new database and
+   does not import one.
+4. Copy `.githooks/`, `docs/decisions/`, the `audit` step in `ci.yml` and
+   `database/test/documentation.sql`, which fails until every table, view and API
+   command has a comment.
 
 ### Add the planning skill
 
