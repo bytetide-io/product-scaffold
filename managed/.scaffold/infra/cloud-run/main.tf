@@ -25,8 +25,10 @@ resource "google_cloud_run_v2_service" "app" {
   project             = var.project_id
   location            = var.region
   name                = var.service_name
-  ingress             = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
   deletion_protection = true
+  # A public service has to check every caller itself.
+  ingress              = var.public ? "INGRESS_TRAFFIC_ALL" : "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+  invoker_iam_disabled = var.public
 
   template {
     service_account = google_service_account.runtime.email
@@ -43,6 +45,13 @@ resource "google_cloud_run_v2_service" "app" {
       }
 
       dynamic "env" {
+        for_each = var.env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      dynamic "env" {
         for_each = var.secret_env
         content {
           name = env.key
@@ -58,6 +67,11 @@ resource "google_cloud_run_v2_service" "app" {
   }
 
   depends_on = [google_secret_manager_secret_iam_member.runtime]
+}
+
+output "service_account" {
+  description = "Grant this account what the service needs, such as access to a bucket."
+  value       = google_service_account.runtime.email
 }
 
 output "service_uri" {

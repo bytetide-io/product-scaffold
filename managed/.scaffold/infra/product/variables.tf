@@ -39,16 +39,34 @@ variable "worker_image" {
 }
 
 variable "secrets" {
-  description = "IDs of existing secrets: the key that verifies API tokens and the provider's credential."
+  description = "IDs of existing secrets: the key that verifies API tokens and, if there is a provider, its credential."
   type = object({
     api_jwt_key    = string
-    provider_token = string
+    provider_token = optional(string)
   })
 }
 
 variable "provider_url" {
-  description = "HTTPS address the worker sends notifications to."
+  description = "HTTPS address the worker sends notifications to, if it sends any."
   type        = string
+  default     = null
+}
+
+variable "worker" {
+  description = "What the worker needs besides the database. secret_env maps variables to IDs of existing secrets. bucket appears as a folder, and scratch_size, such as 10Gi, is an emptied disk at /tmp instead of memory."
+  type = object({
+    env        = optional(map(string), {})
+    secret_env = optional(map(string), {})
+    cpu        = optional(string, "1")
+    memory     = optional(string, "512Mi")
+    bucket = optional(object({
+      name       = string
+      mount_path = string
+      user_id    = optional(number, 65532)
+    }))
+    scratch_size = optional(string)
+  })
+  default = {}
 }
 
 variable "web_origin" {

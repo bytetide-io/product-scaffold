@@ -9,7 +9,7 @@ One Terraform setup describes everything the product runs on:
 | API | PostgREST on Cloud Run | The release pinned in `.scaffold/images.env` |
 | Worker | Cloud Run worker pool | Runs background jobs and reports on the queue. It signs in to the database with its own restricted login |
 | Alerts | Cloud Monitoring | Email, listed below |
-| Gateway | Cloud Run | Optional HTTP service in Go, reachable only inside your network |
+| Gateway | Cloud Run | Optional HTTP service in Go, reachable only inside your network unless you set `public` |
 
 `make tf-check` validates the setup and plans it against a stand-in for Google Cloud, so
 it needs no account. **It has not run against a real project yet.** Try it in a
@@ -45,6 +45,30 @@ could read it. This policy is the second barrier.
 
 `high_availability = false` on the `product` module roughly halves the database cost. Use
 it where an outage of some minutes is acceptable, such as staging.
+
+## Give the worker files, settings or more room
+
+Set `worker` on the `product` module. Everything in it is optional:
+
+```hcl
+worker = {
+  env          = { STORAGE_DIR = "/files" }
+  secret_env   = { SHOP_KEY = "product-shop-key" }
+  memory       = "4Gi"
+  bucket       = { name = google_storage_bucket.files.name, mount_path = "/files" }
+  scratch_size = "10Gi"
+}
+```
+
+- **`secret_env`** maps a variable to an existing secret. Only the worker's account may read it.
+- **`bucket`** appears as a folder. A file is held in memory until it is written, there are no
+  locks, and renaming copies. The last writer wins, so give each job its own names.
+- **`scratch_size`** puts `/tmp` on a disk that disappears with the instance. Without it, temporary
+  files use the memory. Google still calls this disk a preview, and more than 10Gi needs a
+  higher quota.
+
+Leave out `provider_url` and `provider_token` when the worker calls no provider with a token.
+The gateway takes `env`, and `service_account` tells you whom to give access to a bucket.
 
 ## Deploy
 

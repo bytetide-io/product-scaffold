@@ -31,10 +31,11 @@ locals {
       PGPASSWORD       = local.password.authenticator
       PGRST_JWT_SECRET = { secret = var.secrets.api_jwt_key, version = "latest" }
     }
-    worker = {
-      PGPASSWORD     = local.password.worker
-      PROVIDER_TOKEN = { secret = var.secrets.provider_token, version = "latest" }
-    }
+    worker = merge(
+      { PGPASSWORD = local.password.worker },
+      { for name, secret in merge({ PROVIDER_TOKEN = var.secrets.provider_token }, var.worker.secret_env) :
+      name => { secret = secret, version = "latest" } if secret != null },
+    )
     roles = {
       PGPASSWORD             = local.password.admin
       AUTHENTICATOR_PASSWORD = local.password.authenticator
@@ -349,6 +350,8 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
   location            = var.region
   name                = "${var.name}-worker"
   deletion_protection = true
+  # Google still calls the scratch disk a preview.
+  launch_stage = var.worker.scratch_size == null ? null : "BETA"
 
   scaling {
     manual_instance_count = 1
@@ -357,14 +360,19 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
     service_account = google_service_account.part["worker"].email
     containers {
       image = var.worker_image
+      resources {
+        limits = {
+          cpu    = var.worker.cpu
+          memory = var.worker.memory
+        }
+      }
 
       dynamic "env" {
-        for_each = {
-          PGHOST       = "/cloudsql/${google_sql_database_instance.main.connection_name}"
-          PGDATABASE   = google_sql_database.main.name
-          PGUSER       = "app_worker"
-          PROVIDER_URL = var.provider_url
-        }
+        for_each = merge(var.worker.env, var.provider_url == null ? {} : { PROVIDER_URL = var.provider_url }, {
+          PGHOST     = "/cloudsql/${google_sql_database_instance.main.connection_name}"
+          PGDATABASE = google_sql_database.main.name
+          PGUSER     = "app_worker"
+        })
         content {
           name  = env.key
           value = env.value
@@ -386,6 +394,20 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
         name       = "cloudsql"
         mount_path = "/cloudsql"
       }
+      dynamic "volume_mounts" {
+        for_each = var.worker.bucket == null ? [] : [var.worker.bucket]
+        content {
+          name       = "files"
+          mount_path = volume_mounts.value.mount_path
+        }
+      }
+      dynamic "volume_mounts" {
+        for_each = var.worker.scratch_size == null ? [] : ["/tmp"]
+        content {
+          name       = "scratch"
+          mount_path = volume_mounts.value
+        }
+      }
     }
     volumes {
       name = "cloudsql"
@@ -393,9 +415,39 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
         instances = [google_sql_database_instance.main.connection_name]
       }
     }
+    dynamic "volumes" {
+      for_each = var.worker.bucket == null ? [] : [var.worker.bucket]
+      content {
+        name = "files"
+        gcs {
+          bucket    = volumes.value.name
+          read_only = false
+          # The worker image runs as this user. Without it only root could write.
+          mount_options = ["uid=${volumes.value.user_id}", "gid=${volumes.value.user_id}"]
+        }
+      }
+    }
+    dynamic "volumes" {
+      for_each = var.worker.scratch_size == null ? [] : [var.worker.scratch_size]
+      content {
+        name = "scratch"
+        empty_dir {
+          medium     = "DISK"
+          size_limit = volumes.value
+        }
+      }
+    }
   }
 
-  depends_on = [google_cloud_run_v2_job.migrate]
+  depends_on = [google_cloud_run_v2_job.migrate, google_storage_bucket_iam_member.worker]
+}
+
+# The worker does not start when it cannot mount the bucket.
+resource "google_storage_bucket_iam_member" "worker" {
+  count  = var.worker.bucket == null ? 0 : 1
+  bucket = var.worker.bucket.name
+  role   = "roles/storage.objectUser"
+  member = "serviceAccount:${google_service_account.part["worker"].email}"
 }
 
 output "api_url" {
