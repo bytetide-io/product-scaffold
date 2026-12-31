@@ -69,10 +69,10 @@ variable "worker" {
   default = {}
 
   validation {
-    condition = length(setintersection(
-      concat(keys(var.worker.env), ["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "PROVIDER_URL", "PROVIDER_TOKEN"]),
-      keys(var.worker.secret_env),
-    )) == 0 && length(setintersection(keys(var.worker.env), ["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "PROVIDER_URL", "PROVIDER_TOKEN"])) == 0
+    condition = (
+      length(distinct(concat(["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "PROVIDER_URL", "PROVIDER_TOKEN"], keys(var.worker.env), keys(var.worker.secret_env))))
+      == 6 + length(var.worker.env) + length(var.worker.secret_env)
+    )
     error_message = "Give each variable once. The module sets those for the database and the provider."
   }
 }

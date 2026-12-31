@@ -364,7 +364,7 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
     containers {
       image = var.worker_image
       dynamic "resources" {
-        for_each = local.worker_limits == {} ? [] : [local.worker_limits]
+        for_each = length(local.worker_limits) == 0 ? [] : [local.worker_limits]
         content {
           limits = resources.value
         }
