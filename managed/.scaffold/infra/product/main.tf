@@ -25,6 +25,9 @@ locals {
     version = saved.version
   } }
 
+  # Without a choice, the worker keeps the room it has.
+  worker_limits = { for name, limit in { cpu = var.worker.cpu, memory = var.worker.memory } : name => limit if limit != null }
+
   # What each part may read. Nothing else reaches it, and each has its own identity.
   secret_env = {
     api = {
@@ -360,10 +363,10 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
     service_account = google_service_account.part["worker"].email
     containers {
       image = var.worker_image
-      resources {
-        limits = {
-          cpu    = var.worker.cpu
-          memory = var.worker.memory
+      dynamic "resources" {
+        for_each = local.worker_limits == {} ? [] : [local.worker_limits]
+        content {
+          limits = resources.value
         }
       }
 
@@ -422,8 +425,9 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
         gcs {
           bucket    = volumes.value.name
           read_only = false
-          # The worker image runs as this user. Without it only root could write.
-          mount_options = ["uid=${volumes.value.user_id}", "gid=${volumes.value.user_id}"]
+          # Files that others upload bring no folders along. The worker image runs as this user, and
+          # without it only root could write.
+          mount_options = ["implicit-dirs", "uid=${volumes.value.user_id}", "gid=${volumes.value.user_id}"]
         }
       }
     }

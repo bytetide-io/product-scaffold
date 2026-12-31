@@ -62,13 +62,14 @@ worker = {
 
 - **`secret_env`** maps a variable to an existing secret. Only the worker's account may read it.
 - **`bucket`** appears as a folder. A file is held in memory until it is written, there are no
-  locks, and renaming copies. The last writer wins, so give each job its own names.
+  locks, and renaming copies. The worker may read, write and delete there. The last writer wins, so give each job its own names.
 - **`scratch_size`** puts `/tmp` on a disk that disappears with the instance. Without it, temporary
   files use the memory. Google still calls this disk a preview, and more than 10Gi needs a
   higher quota.
 
 Leave out `provider_url` and `provider_token` when the worker calls no provider with a token.
-The gateway takes `env`, and `service_account` tells you whom to give access to a bucket.
+The gateway takes `env`. Its output `service_account` is whom to give access to a bucket, for example
+`roles/storage.objectCreator` when it only starts uploads. With `public`, it must check every caller itself.
 
 ## Deploy
 

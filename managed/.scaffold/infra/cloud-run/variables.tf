@@ -35,7 +35,7 @@ variable "env" {
 }
 
 variable "public" {
-  description = "Let anyone on the internet call the service. Otherwise only a load balancer reaches it."
+  description = "Let anyone on the internet call the service without an identity, so the service must check every caller itself. Otherwise only a load balancer reaches it."
   type        = bool
   default     = false
 }

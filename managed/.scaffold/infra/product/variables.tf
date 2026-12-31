@@ -57,8 +57,8 @@ variable "worker" {
   type = object({
     env        = optional(map(string), {})
     secret_env = optional(map(string), {})
-    cpu        = optional(string, "1")
-    memory     = optional(string, "512Mi")
+    cpu        = optional(string)
+    memory     = optional(string)
     bucket = optional(object({
       name       = string
       mount_path = string
@@ -67,6 +67,14 @@ variable "worker" {
     scratch_size = optional(string)
   })
   default = {}
+
+  validation {
+    condition = length(setintersection(
+      concat(keys(var.worker.env), ["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "PROVIDER_URL", "PROVIDER_TOKEN"]),
+      keys(var.worker.secret_env),
+    )) == 0 && length(setintersection(keys(var.worker.env), ["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "PROVIDER_URL", "PROVIDER_TOKEN"])) == 0
+    error_message = "Give each variable once. The module sets those for the database and the provider."
+  }
 }
 
 variable "web_origin" {

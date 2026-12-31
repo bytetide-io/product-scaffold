@@ -6,6 +6,52 @@ variables {
   region     = "europe-north1"
 }
 
+run "plain_worker" {
+  command = apply
+
+  module {
+    source = "../.scaffold/infra/product"
+  }
+
+  variables {
+    name           = "product"
+    database_image = "europe-north1-docker.pkg.dev/example/app/database@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    worker_image   = "europe-north1-docker.pkg.dev/example/app/worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    web_origin     = "https://app.example.invalid"
+    alert_email    = "alerts@example.invalid"
+    secrets        = { api_jwt_key = "api-jwt-key" }
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_worker_pool.worker.template[0].volumes) == 1
+      && length(google_storage_bucket_iam_member.worker) == 0
+      && toset([for env in google_cloud_run_v2_worker_pool.worker.template[0].containers[0].env : env.name]) == toset(["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD"])
+    )
+    error_message = "A worker gets nothing that nobody asked for."
+  }
+}
+
+run "worker_keeps_its_own_login" {
+  command = plan
+
+  module {
+    source = "../.scaffold/infra/product"
+  }
+
+  variables {
+    name           = "product"
+    database_image = "europe-north1-docker.pkg.dev/example/app/database@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    worker_image   = "europe-north1-docker.pkg.dev/example/app/worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    web_origin     = "https://app.example.invalid"
+    alert_email    = "alerts@example.invalid"
+    secrets        = { api_jwt_key = "api-jwt-key" }
+    worker         = { env = { PGPASSWORD = "x" }, secret_env = {} }
+  }
+
+  expect_failures = [var.worker]
+}
+
 run "worker_with_files" {
   command = apply
 
@@ -42,6 +88,10 @@ run "worker_with_files" {
       == { cloudsql = "/cloudsql", files = "/files", scratch = "/tmp" }
     )
     error_message = "The worker sees the bucket and the scratch disk as folders."
+  }
+  assert {
+    condition     = google_cloud_run_v2_worker_pool.worker.template[0].containers[0].resources[0].limits["memory"] == "4Gi"
+    error_message = "The worker gets the memory it asks for."
   }
   assert {
     condition     = google_secret_manager_secret_iam_member.part["worker/SHOP_KEY"].secret_id == "shop-key"
