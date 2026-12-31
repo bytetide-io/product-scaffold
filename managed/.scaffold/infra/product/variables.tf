@@ -39,16 +39,42 @@ variable "worker_image" {
 }
 
 variable "secrets" {
-  description = "IDs of existing secrets: the key that verifies API tokens and the provider's credential."
+  description = "IDs of existing secrets: the key that verifies API tokens and, if there is a provider, its credential."
   type = object({
     api_jwt_key    = string
-    provider_token = string
+    provider_token = optional(string)
   })
 }
 
 variable "provider_url" {
-  description = "HTTPS address the worker sends notifications to."
+  description = "HTTPS address the worker sends notifications to, if it sends any."
   type        = string
+  default     = null
+}
+
+variable "worker" {
+  description = "What the worker needs besides the database. secret_env maps variables to IDs of existing secrets. bucket appears as a folder, and scratch_size, such as 10Gi, is an emptied disk at /tmp instead of memory."
+  type = object({
+    env        = optional(map(string), {})
+    secret_env = optional(map(string), {})
+    cpu        = optional(string)
+    memory     = optional(string)
+    bucket = optional(object({
+      name       = string
+      mount_path = string
+      user_id    = optional(number, 65532)
+    }))
+    scratch_size = optional(string)
+  })
+  default = {}
+
+  validation {
+    condition = (
+      length(distinct(concat(["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "PROVIDER_URL", "PROVIDER_TOKEN"], keys(var.worker.env), keys(var.worker.secret_env))))
+      == 6 + length(var.worker.env) + length(var.worker.secret_env)
+    )
+    error_message = "Give each variable once. The module sets those for the database and the provider."
+  }
 }
 
 variable "web_origin" {

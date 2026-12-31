@@ -28,6 +28,18 @@ variable "image" {
   }
 }
 
+variable "env" {
+  description = "Map of environment variable names to values that are not secret."
+  type        = map(string)
+  default     = {}
+}
+
+variable "public" {
+  description = "Let anyone on the internet call the service without an identity, so the service must check every caller itself. Otherwise only a load balancer reaches it."
+  type        = bool
+  default     = false
+}
+
 variable "secret_env" {
   description = "Map of environment variable names to existing Secret Manager secret IDs."
   type        = map(string)
